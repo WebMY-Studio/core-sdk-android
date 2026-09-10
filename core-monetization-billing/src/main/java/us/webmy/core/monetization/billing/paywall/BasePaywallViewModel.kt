@@ -18,7 +18,10 @@ abstract class BasePaywallViewModel(
     abstract val originProperty: String
 
     init {
-        logPaywallEvent(eventName = "paywall_shown")
+        logPaywallEvent(
+            eventName = "paywall_shown",
+            productId = null
+        )
     }
 
     protected val subscriptionsFlow = billingManager.subscribeProducts()
@@ -29,13 +32,27 @@ abstract class BasePaywallViewModel(
             val outcome = billingManager.purchase(productId)
             when (outcome) {
                 is PurchaseOutcome.Success -> {
-                    logPaywallEvent(eventName = "purchase_success")
+                    logPaywallEvent(
+                        eventName = "purchase_success",
+                        productId = productId
+                    )
                     navigateTo(Navigation.Back)
                 }
 
-                is PurchaseOutcome.Pending -> logPaywallEvent(eventName = "purchase_pending")
-                is PurchaseOutcome.Cancelled -> logPaywallEvent(eventName = "purchase_cancelled")
-                is PurchaseOutcome.Failed -> logPaywallEvent(eventName = "purchase_failed")
+                is PurchaseOutcome.Pending -> logPaywallEvent(
+                    eventName = "purchase_pending",
+                    productId = productId
+                )
+
+                is PurchaseOutcome.Cancelled -> logPaywallEvent(
+                    eventName = "purchase_cancelled",
+                    productId = productId
+                )
+
+                is PurchaseOutcome.Failed -> logPaywallEvent(
+                    eventName = "purchase_failed",
+                    productId = productId
+                )
             }
         }
     }
@@ -44,7 +61,7 @@ abstract class BasePaywallViewModel(
         navigateTo(Navigation.Back)
     }
 
-    private fun logPaywallEvent(eventName: String, productId: String? = null) {
+    private fun logPaywallEvent(eventName: String, productId: String?) {
         analyticsManager.logEvent(
             eventName = eventName,
             props = mutableMapOf(

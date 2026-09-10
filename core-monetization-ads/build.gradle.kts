@@ -59,7 +59,6 @@ dependencies {
     implementation(libs.startio.adapter)
     implementation(libs.taurusx.adapter)
     implementation(libs.unityads.adapter)
-    implementation(libs.vkads.adapter)
     implementation(libs.vungle.adapter)
     implementation(libs.yandex.adapter)
     implementation(libs.amazon.tam.adapter)
