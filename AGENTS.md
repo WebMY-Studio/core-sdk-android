@@ -301,7 +301,7 @@ Both extend `BasePaywallViewModel(billingManager, analyticsManager)` which pre-w
 - `Product.OneTime(id, isPurchased, title, formattedPrice, consumable)`
 - `Product.Subscription(id, isPurchased, title, offerToken, phases: List<Phase>)` — `Phase(formattedPrice, billingPeriod, priceMicros, ...)`
 
-`isPurchased` is always `false` for `consumable` products (they re-purchase). For consumables the SDK calls `consumePurchase` automatically with exponential backoff retry; for non-consumables it acknowledges.
+`isPurchased` is always `false` for `consumable` products (they re-purchase). For consumables the SDK calls `consumePurchase` automatically with exponential backoff retry; for non-consumables it acknowledges. `isPurchased` turns `true` as soon as Play reports the purchase as PURCHASED, before the acknowledgement. A purchase left unacknowledged (app killed right after payment, pending payment completed while the app was closed) is acknowledged on the next start; Play refunds purchases that stay unacknowledged for 3 days.
 
 ### Premium check
 ```kotlin

@@ -28,6 +28,7 @@ import us.webmy.core.monetization.billing.Product
 import us.webmy.core.monetization.billing.PurchaseOutcome
 import us.webmy.core.util.ActivityProvider
 import us.webmy.core.util.flatMap
+import java.util.concurrent.ConcurrentHashMap
 
 private const val TAG = "BillingManager"
 private const val ACK_MAX_ATTEMPTS = 4
@@ -71,8 +72,15 @@ internal class RealBillingManager(
     @Volatile
     private var purchasedIds: Set<String> = emptySet()
 
+    private class PurchaseFlowResult(
+        val billingResult: BillingResult,
+        val purchases: List<Purchase>,
+    )
+
     @Volatile
-    private var pendingPurchase: CompletableDeferred<PurchaseOutcome>? = null
+    private var pendingPurchase: CompletableDeferred<PurchaseFlowResult>? = null
+
+    private val acknowledgingTokens = ConcurrentHashMap.newKeySet<String>()
 
     private val fbEvents = FacebookEventsLogger(application)
 
@@ -134,18 +142,61 @@ internal class RealBillingManager(
             .setProductDetailsParamsList(listOf(productParamsBuilder.build()))
             .build()
 
-        val deferred = CompletableDeferred<PurchaseOutcome>()
+        val deferred = CompletableDeferred<PurchaseFlowResult>()
         pendingPurchase = deferred
         try {
             val launchResult = billing.launchBillingFlow(activity, flowParams)
-            if (launchResult.responseCode != BillingClient.BillingResponseCode.OK) {
-                return@withLock PurchaseOutcome.Failed(
+            when (launchResult.responseCode) {
+                BillingClient.BillingResponseCode.OK -> toOutcome(productId, deferred.await())
+                BillingClient.BillingResponseCode.ITEM_ALREADY_OWNED -> restoreOwnedProduct(productId)
+                else -> PurchaseOutcome.Failed(
                     SdkError.Billing.FlowFailed("launchBillingFlow failed: ${launchResult.responseCode}")
                 )
             }
-            deferred.await()
         } finally {
             pendingPurchase = null
+        }
+    }
+
+    private suspend fun toOutcome(productId: String, result: PurchaseFlowResult): PurchaseOutcome {
+        val billingResult = result.billingResult
+        return when (billingResult.responseCode) {
+            BillingClient.BillingResponseCode.OK -> {
+                when (result.purchases.firstOrNull()?.purchaseState) {
+                    Purchase.PurchaseState.PURCHASED -> PurchaseOutcome.Success
+                    Purchase.PurchaseState.PENDING -> PurchaseOutcome.Pending
+                    else -> PurchaseOutcome.Failed(
+                        SdkError.Billing.FlowFailed("Unknown purchase state")
+                    )
+                }
+            }
+
+            BillingClient.BillingResponseCode.USER_CANCELED -> PurchaseOutcome.Cancelled
+            BillingClient.BillingResponseCode.ITEM_ALREADY_OWNED -> restoreOwnedProduct(productId)
+            else -> PurchaseOutcome.Failed(
+                SdkError.Billing.FlowFailed("Purchase failed: ${billingResult.responseCode} ${billingResult.debugMessage}")
+            )
+        }
+    }
+
+    /**
+     * Google Play answers ITEM_ALREADY_OWNED when it holds a purchase of this product
+     * that the app has not picked up, e.g. one left unacknowledged by an earlier session.
+     * Reading purchases again grants the product and acknowledges the purchase.
+     */
+    private suspend fun restoreOwnedProduct(productId: String): PurchaseOutcome {
+        fetchProducts().onFailure {
+            return PurchaseOutcome.Failed(
+                SdkError.Billing.FlowFailed("Item already owned, refresh failed: ${it.message}")
+            )
+        }
+        val owned = productsState.value.any { it.id == productId && it.isPurchased }
+        return if (owned) {
+            PurchaseOutcome.Success
+        } else {
+            PurchaseOutcome.Failed(
+                SdkError.Billing.FlowFailed("Item already owned, but no purchase of $productId found")
+            )
         }
     }
 
@@ -192,15 +243,23 @@ internal class RealBillingManager(
             billing.queryProductDetails(subscriptionProducts, BillingClient.ProductType.SUBS)
                 .getOrThrow()
 
-        purchasedIds = buildSet {
-            (oneTimePurchases + subscriptionPurchases).forEach { p ->
-                if (p.isAcknowledged) addAll(p.products)
-            }
-        }
+        // Access is granted on PURCHASED, acknowledged or not. A purchase that is
+        // never acknowledged is refunded by Google Play after 3 days and then drops
+        // out of queryPurchases, which removes the access on the next refresh.
+        val completedPurchases = (oneTimePurchases + subscriptionPurchases)
+            .filter { it.purchaseState == Purchase.PurchaseState.PURCHASED }
+        purchasedIds = completedPurchases.flatMap { it.products }.toSet()
         oneTimeDetails = oneTimeList.associateBy { it.productId }
         subscriptionDetails = subscriptionList.associateBy { it.productId }
 
         emitProducts()
+
+        // A purchase stays unacknowledged when the app died or lost the billing
+        // connection right after payment, or when a pending payment completed while
+        // the app was closed. Acknowledge it here, before the 3-day refund deadline.
+        completedPurchases
+            .filter { p -> !p.isAcknowledged && p.products.none { it in consumableProducts } }
+            .forEach { p -> scope.launch { acknowledgeWithRetry(p) } }
 
         // Re-consume any leftover consumables from previous session
         oneTimePurchases.forEach { p ->
@@ -256,27 +315,12 @@ internal class RealBillingManager(
         billingResult: BillingResult,
         purchases: MutableList<Purchase>?
     ) {
-        val outcome: PurchaseOutcome = when (billingResult.responseCode) {
-            BillingClient.BillingResponseCode.OK -> {
-                when (purchases?.firstOrNull()?.purchaseState) {
-                    Purchase.PurchaseState.PURCHASED -> PurchaseOutcome.Success
-                    Purchase.PurchaseState.PENDING -> PurchaseOutcome.Pending
-                    else -> PurchaseOutcome.Failed(
-                        SdkError.Billing.FlowFailed("Unknown purchase state")
-                    )
-                }
-            }
-
-            BillingClient.BillingResponseCode.USER_CANCELED -> PurchaseOutcome.Cancelled
-            else -> PurchaseOutcome.Failed(
-                SdkError.Billing.FlowFailed("Purchase failed: ${billingResult.responseCode} ${billingResult.debugMessage}")
-            )
-        }
-        pendingPurchase?.complete(outcome)
-
+        // Purchases are handled before the waiting purchase() resumes, so the
+        // product is already marked purchased when the caller gets Success
         if (billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
             purchases?.forEach(::handlePurchase)
         }
+        pendingPurchase?.complete(PurchaseFlowResult(billingResult, purchases.orEmpty()))
     }
 
     private fun handlePurchase(purchase: Purchase) {
@@ -294,11 +338,10 @@ internal class RealBillingManager(
             scope.launch { consumeWithRetry(purchase) }
             return
         }
-        if (purchase.isAcknowledged) {
-            markPurchased(purchase.products)
-            return
+        markPurchased(purchase.products)
+        if (!purchase.isAcknowledged) {
+            scope.launch { acknowledgeWithRetry(purchase) }
         }
-        scope.launch { acknowledgeWithRetry(purchase) }
     }
 
     private fun markPurchased(productIds: List<String>) {
@@ -307,19 +350,22 @@ internal class RealBillingManager(
     }
 
     private suspend fun acknowledgeWithRetry(purchase: Purchase) {
-        var attempt = 0
-        var delayMs = ACK_INITIAL_DELAY_MS
-        while (attempt < ACK_MAX_ATTEMPTS) {
-            attempt++
-            val ok = runCatching { billing.acknowledge(purchase.purchaseToken) }.getOrDefault(false)
-            if (ok) {
-                markPurchased(purchase.products)
-                return
+        // fetchProducts() and onPurchasesUpdated can both start one for the same purchase
+        if (!acknowledgingTokens.add(purchase.purchaseToken)) return
+        try {
+            var attempt = 0
+            var delayMs = ACK_INITIAL_DELAY_MS
+            while (attempt < ACK_MAX_ATTEMPTS) {
+                attempt++
+                val ok = runCatching { billing.acknowledge(purchase.purchaseToken) }.getOrDefault(false)
+                if (ok) return
+                delay(delayMs)
+                delayMs *= 2
             }
-            delay(delayMs)
-            delayMs *= 2
+            Log.w(TAG, "acknowledge failed after $attempt attempts for ${purchase.products}, retrying on next start")
+        } finally {
+            acknowledgingTokens.remove(purchase.purchaseToken)
         }
-        Log.w(TAG, "acknowledge failed after $attempt attempts for ${purchase.products}")
     }
 
     private suspend fun consumeWithRetry(purchase: Purchase) {
