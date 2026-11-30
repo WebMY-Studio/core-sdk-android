@@ -1,29 +1,27 @@
 package us.webmy.core.monetization.billing.paywall
 
 import kotlinx.coroutines.flow.mapNotNull
-import us.webmy.core.monetization.billing.paywall.BasePaywallViewModel
-import us.webmy.core.monetization.billing.paywall.OfferPaywallConfig
-import us.webmy.core.monetization.billing.paywall.OfferUiState
+import us.webmy.core.analytics.AnalyticsManager
 import us.webmy.core.monetization.billing.BillingManager
 import us.webmy.core.monetization.billing.Product
-import us.webmy.core.analytics.AnalyticsManager
 
 abstract class BaseOfferPaywallViewModel(
+    paywallPlace: String,
     private val config: OfferPaywallConfig,
     billingManager: BillingManager,
     analyticsManager: AnalyticsManager,
-) : BasePaywallViewModel(billingManager, analyticsManager) {
+) : BasePaywallViewModel(paywallPlace, billingManager, analyticsManager) {
 
     val offerUiStateFlow = subscriptionsFlow
-        .mapNotNull {
-            val annual = it.phaseFor(config.basePlanId) ?: return@mapNotNull null
-            val discount = it.phaseFor(config.offerPlanId) ?: return@mapNotNull null
+        .mapNotNull { subscriptions ->
+            // The last phase is the recurring price; earlier phases are trials and intro prices
+            val regularPrice = subscriptions.find { it.id == config.basePlanId }?.phases?.lastOrNull()
+                ?: return@mapNotNull null
+            val discountPrice = subscriptions.find { it.id == config.offerPlanId }?.phases?.firstOrNull()
+                ?: return@mapNotNull null
 
-            OfferUiState(annual, discount)
+            OfferUiState(regularPrice, discountPrice)
         }
-
-    private fun List<Product.Subscription>.phaseFor(planId: String) =
-        find { it.id == planId }?.phases?.firstOrNull()
 
     fun onContinueClick() {
         purchase(config.offerPlanId)

@@ -24,7 +24,10 @@ sealed interface Navigation {
     /** Pop the top entry. No-op at the root — system back finishes the Activity there. */
     object Back : Navigation
 
-    /** Pop back to [key]; with [inclusive] `true` [key] itself is popped too. */
+    /**
+     * Pop back to [key]; with [inclusive] `true` [key] itself is popped too.
+     * Fails with [us.webmy.core.SdkError.Navigation.KeyNotInBackStack] if [key] is not in the stack.
+     */
     data class PopUpTo(val key: NavKey, val inclusive: Boolean = false) : Navigation
 
     data class Email(
@@ -43,18 +46,6 @@ sealed interface Navigation {
 
     data class Sheet(val content: ComposeSheetContent) : Navigation
     object DismissSheet : Navigation
-
-    sealed interface Auth : Navigation {
-        val onResult: ((Result<Unit>) -> Unit)?
-
-        data class OneTime(
-            override val onResult: ((Result<Unit>) -> Unit)? = null,
-        ) : Auth
-
-        data class Session(
-            override val onResult: ((Result<Unit>) -> Unit)? = null,
-        ) : Auth
-    }
 }
 
 /**

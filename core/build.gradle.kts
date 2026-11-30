@@ -23,6 +23,11 @@ android {
     publishing {
         singleVariant("release")
     }
+
+    // Android framework calls in JVM unit tests return 0/false/null instead of throwing
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
 }
 
 kotlin {
@@ -58,6 +63,8 @@ dependencies {
     implementation(libs.google.review.ktx)
     implementation(libs.squareup.okhttp3.logging)
     implementation(libs.squareup.retrofit2.converters.gson)
+
+    testImplementation(libs.junit)
 
     debugImplementation(libs.androidx.compose.ui.tooling)
     debugImplementation(libs.androidx.compose.ui.tooling.preview)

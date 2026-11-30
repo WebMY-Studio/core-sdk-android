@@ -15,14 +15,27 @@ import com.appodeal.ads.revenue.AdRevenueCallbacks
 import com.appodeal.ads.revenue.RevenueInfo
 import com.google.firebase.analytics.FirebaseAnalytics
 import com.google.firebase.analytics.logEvent
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.withContext
+import us.webmy.core.SdkError
 import us.webmy.core.analytics.AnalyticsManager
+import us.webmy.core.internal.SdkErrors
 import us.webmy.core.internal.util.dpToPx
-import us.webmy.core.internal.util.isHostInDebugMode
+import us.webmy.core.internal.sdkScope
 import us.webmy.core.monetization.ads.AdsManager
+import us.webmy.core.monetization.ads.RewardResult
 import us.webmy.core.util.ActivityProvider
 
 internal class RealAdsManager(
     private val key: String,
+    private val testMode: Boolean,
     private val application: Application,
     private val activityProvider: ActivityProvider,
     private val analyticsManager: AnalyticsManager,
@@ -34,12 +47,18 @@ internal class RealAdsManager(
         private const val TAG = "AdsManager"
     }
 
-    private var rewardCallback: ((Boolean) -> Unit)? = null
+    private val scope = sdkScope(Dispatchers.Main.immediate)
+
+    /** The `showReward` call waiting for the rewarded ad on screen to close; touched on the main thread only. */
+    private var waitingReward: CompletableDeferred<RewardResult>? = null
+
+    /** Bumped on every rewarded-ad callback, so [rewardReady] asks Appodeal again. */
+    private val rewardedAdChanges = MutableStateFlow(0L)
 
     private val adTypes = Appodeal.INTERSTITIAL or Appodeal.REWARDED_VIDEO or Appodeal.BANNER_VIEW
 
     override fun init() {
-        Appodeal.setTesting(testMode = application.isHostInDebugMode())
+        Appodeal.setTesting(testMode = testMode)
         Appodeal.initialize(
             context = application,
             appKey = key,
@@ -72,7 +91,9 @@ internal class RealAdsManager(
                 Log.w(TAG, "init error #$index: ${error.message}")
             }
             analyticsManager.logEvent("ad_initialization_error", map)
+            SdkErrors.report(SdkError.Ads.InitializationFailed(errors.map { it.message }))
         }
+        onRewardedAdChanged()
     }
 
     override fun showBanner(container: FrameLayout): Boolean {
@@ -92,29 +113,30 @@ internal class RealAdsManager(
         Appodeal.hide(activity, Appodeal.BANNER_VIEW)
     }
 
-    override fun showReward(
-        source: String?,
-        placement: String?,
-        rewardCallback: (Boolean) -> Unit,
-    ) {
-        val activity = currentActivityOrNull()
-        if (activity == null) {
-            rewardCallback(false)
-            return
+    override suspend fun showReward(source: String?, placement: String?): RewardResult =
+        withContext(Dispatchers.Main.immediate) {
+            val waiting = startReward(source, placement) ?: return@withContext RewardResult.Unavailable
+            try {
+                waiting.await()
+            } finally {
+                if (waitingReward === waiting) waitingReward = null
+            }
         }
+
+    /** Shows the ad; null if it was not shown. Runs on the main thread. */
+    private fun startReward(source: String?, placement: String?): CompletableDeferred<RewardResult>? {
+        if (waitingReward != null) {
+            Log.w(TAG, "a rewarded ad is already on screen")
+            return null
+        }
+        val activity = currentActivityOrNull() ?: return null
         val placementName = placement ?: DEFAULT_PLACEMENT
 
         val canShow = Appodeal.canShow(Appodeal.REWARDED_VIDEO, placementName)
-        val isShown = if (canShow) {
-            Appodeal.show(activity, Appodeal.REWARDED_VIDEO, placementName)
-        } else {
-            false
-        }
-        if (isShown) {
-            this.rewardCallback = rewardCallback
-        } else {
-            rewardCallback(false)
-        }
+        // Set before show(), so a callback that arrives right away finds it
+        val waiting = CompletableDeferred<RewardResult>()
+        waitingReward = waiting
+        val isShown = canShow && Appodeal.show(activity, Appodeal.REWARDED_VIDEO, placementName)
 
         sendAnalytics(
             canShow = canShow,
@@ -122,6 +144,31 @@ internal class RealAdsManager(
             adType = Appodeal.REWARDED_VIDEO,
             source = source
         )
+        if (!isShown) {
+            waitingReward = null
+            return null
+        }
+        return waiting
+    }
+
+    private fun finishReward(result: RewardResult) {
+        waitingReward?.complete(result)
+        waitingReward = null
+    }
+
+    override fun rewardReady(placement: String?): StateFlow<Boolean> {
+        val placementName = placement ?: DEFAULT_PLACEMENT
+        return rewardedAdChanges
+            .map { Appodeal.canShow(Appodeal.REWARDED_VIDEO, placementName) }
+            .stateIn(
+                scope = scope,
+                started = SharingStarted.WhileSubscribed(),
+                initialValue = Appodeal.canShow(Appodeal.REWARDED_VIDEO, placementName),
+            )
+    }
+
+    private fun onRewardedAdChanged() {
+        rewardedAdChanges.update { it + 1 }
     }
 
     override fun showInter(source: String?) {
@@ -169,6 +216,7 @@ internal class RealAdsManager(
             override fun onInterstitialShowFailed() {
                 Log.w(TAG, "interstitial show failed")
                 analyticsManager.logEvent("ad_show_failed", mapOf("type" to "inter"))
+                SdkErrors.report(SdkError.Ads.ShowFailed("inter"))
             }
 
             override fun onInterstitialClicked() {
@@ -203,6 +251,7 @@ internal class RealAdsManager(
             override fun onBannerShowFailed() {
                 Log.w(TAG, "banner show failed")
                 analyticsManager.logEvent("ad_show_failed", mapOf("type" to "banner"))
+                SdkErrors.report(SdkError.Ads.ShowFailed("banner"))
             }
 
             override fun onBannerClicked() {
@@ -219,20 +268,26 @@ internal class RealAdsManager(
         Appodeal.setRewardedVideoCallbacks(object : RewardedVideoCallbacks {
             override fun onRewardedVideoLoaded(isPrecache: Boolean) {
                 Log.d(TAG, "reward loaded precache=$isPrecache")
+                onRewardedAdChanged()
             }
 
             override fun onRewardedVideoFailedToLoad() {
                 Log.w(TAG, "reward failed to load")
                 analyticsManager.logEvent("ad_load_failed", mapOf("type" to "reward"))
+                onRewardedAdChanged()
             }
 
             override fun onRewardedVideoShown() {
                 Log.d(TAG, "reward shown")
+                onRewardedAdChanged()
             }
 
             override fun onRewardedVideoShowFailed() {
                 Log.w(TAG, "reward show failed")
                 analyticsManager.logEvent("ad_show_failed", mapOf("type" to "reward"))
+                SdkErrors.report(SdkError.Ads.ShowFailed("reward"))
+                finishReward(RewardResult.Unavailable)
+                onRewardedAdChanged()
             }
 
             override fun onRewardedVideoFinished(amount: Double, currency: String) {
@@ -244,12 +299,13 @@ internal class RealAdsManager(
             }
 
             override fun onRewardedVideoClosed(finished: Boolean) {
-                rewardCallback?.invoke(finished)
-                rewardCallback = null
+                finishReward(if (finished) RewardResult.Rewarded else RewardResult.NotFinished)
+                onRewardedAdChanged()
             }
 
             override fun onRewardedVideoExpired() {
                 Log.w(TAG, "reward expired")
+                onRewardedAdChanged()
             }
 
             override fun onRewardedVideoClicked() {

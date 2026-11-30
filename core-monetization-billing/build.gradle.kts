@@ -17,6 +17,11 @@ android {
     publishing {
         singleVariant("release")
     }
+
+    // Android framework calls in JVM unit tests return 0/false/null instead of throwing
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
 }
 
 kotlin {
@@ -32,6 +37,8 @@ dependencies {
     implementation(libs.billingclient)
     implementation(libs.facebook)
     implementation(libs.apphud)
+
+    testImplementation(libs.junit)
 }
 
 configureMavenPublishing("core-monetization-billing")

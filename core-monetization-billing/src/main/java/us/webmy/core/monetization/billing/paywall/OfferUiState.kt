@@ -41,7 +41,9 @@ class OfferUiState(
         }
     }
 
-    fun getFormattedDiscount(context: Context): String {
+    /** Null when the regular price is 0, so no percentage can be computed. */
+    fun getFormattedDiscount(context: Context): String? {
+        if (annual.priceMicros == 0L) return null
         val discountPercent = (100 - discount.priceMicros * 100 / annual.priceMicros).toInt()
 
         return context.getString(R.string.offer_title, discountPercent.toString())

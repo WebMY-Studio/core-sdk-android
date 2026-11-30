@@ -10,13 +10,41 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.map
 
+private const val PREFS_FILE_NAME = "webmy_prefs"
+
 internal class RealPreferences(application: Application) : Preferences {
 
     private val sharedPreferences =
-        application.getSharedPreferences(
-            application.javaClass.name + "_prefs",
-            Context.MODE_PRIVATE
-        )
+        application.getSharedPreferences(PREFS_FILE_NAME, Context.MODE_PRIVATE)
+
+    init {
+        moveFromFileNamedAfterApplicationClass(application)
+    }
+
+    /**
+     * SDK versions up to 1.0.6 named the file after the app's `Application` class, so renaming
+     * that class lost every value. Copies such a file into [PREFS_FILE_NAME] once, then deletes it.
+     */
+    private fun moveFromFileNamedAfterApplicationClass(application: Application) {
+        if (sharedPreferences.all.isNotEmpty()) return
+        val oldFileName = application.javaClass.name + "_prefs"
+        val oldValues = application.getSharedPreferences(oldFileName, Context.MODE_PRIVATE).all
+        if (oldValues.isEmpty()) return
+
+        val editor = sharedPreferences.edit()
+        oldValues.forEach { (key, value) ->
+            when (value) {
+                is String -> editor.putString(key, value)
+                is Boolean -> editor.putBoolean(key, value)
+                is Int -> editor.putInt(key, value)
+                is Long -> editor.putLong(key, value)
+                is Float -> editor.putFloat(key, value)
+                is Set<*> -> editor.putStringSet(key, value.filterIsInstance<String>().toSet())
+            }
+        }
+        // commit() so the values are on disk before the old file is deleted
+        if (editor.commit()) application.deleteSharedPreferences(oldFileName)
+    }
 
     override fun contains(field: String) = sharedPreferences.contains(field)
 

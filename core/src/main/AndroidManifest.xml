@@ -6,6 +6,4 @@
 
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
-    <application android:networkSecurityConfig="@xml/network_security_config" />
-
 </manifest>

@@ -20,7 +20,7 @@ private const val EVENT_FIRST_OPEN = "first_open"
 
 /**
  * Logs the three Meta events the product team tracks:
- *  - "First_Open" — once per install, on first SDK init
+ *  - "first_open" — once per install, on the first app start after `initBilling`
  *  - "StartTrial" — a subscription with a free intro phase was actually purchased
  *  - "Purchase"   — a direct purchase, or a trial that converted to paid
  *
@@ -45,26 +45,39 @@ internal class FacebookEventsLogger(private val application: Application) {
 
     private val loggedTokens = mutableSetOf<String>()
 
+    /** The flag is set only after the event was handed to the Facebook SDK. */
     fun logFirstOpenIfNeeded() {
         if (prefs.getBoolean(KEY_FIRST_OPEN, false)) return
-        prefs.edit { putBoolean(KEY_FIRST_OPEN, true) }
-        runCatching { logger?.logEvent(EVENT_FIRST_OPEN) }
+        val logger = logger ?: return
+        runCatching { logger.logEvent(EVENT_FIRST_OPEN) }
+            .onSuccess { prefs.edit { putBoolean(KEY_FIRST_OPEN, true) } }
             .onFailure { Log.w(TAG, "$EVENT_FIRST_OPEN failed", it) }
     }
 
-    /** Call only for fresh (unacknowledged) purchases from onPurchasesUpdated. */
-    fun logNewPurchase(purchase: Purchase, details: ProductDetails?) {
+    /**
+     * Call only for fresh (unacknowledged) purchases from onPurchasesUpdated.
+     *
+     * @param offerToken the subscription offer that was bought, when known; null falls back to
+     * the first offer Play returned (what `purchase()` buys without an offerToken).
+     */
+    fun logNewPurchase(purchase: Purchase, details: ProductDetails?, offerToken: String?) {
         if (details == null) return
         synchronized(loggedTokens) {
             if (!loggedTokens.add(purchase.purchaseToken)) return
         }
-        val trialPhase = trialPhase(details)
+        val offer = boughtOffer(details, offerToken)
+        val trialPhase = trialPhase(offer)
         if (trialPhase != null) {
-            logStartTrial(purchase, details, trialPhase)
+            logStartTrial(purchase, details, offer, trialPhase)
         } else {
-            val price = paidPrice(details) ?: return
+            val price = paidPrice(details, offer) ?: return
             logPurchase(purchase, details.productId, price)
         }
+    }
+
+    private fun boughtOffer(details: ProductDetails, offerToken: String?): ProductDetails.SubscriptionOfferDetails? {
+        val offers = details.subscriptionOfferDetails ?: return null
+        return offers.find { it.offerToken == offerToken } ?: offers.firstOrNull()
     }
 
     /** Call with the current SUBS purchases on every refresh (app start included). */
@@ -97,9 +110,10 @@ internal class FacebookEventsLogger(private val application: Application) {
     private fun logStartTrial(
         purchase: Purchase,
         details: ProductDetails,
+        offer: ProductDetails.SubscriptionOfferDetails?,
         trialPhase: ProductDetails.PricingPhase,
     ) {
-        val price = paidPrice(details)
+        val price = paidPrice(details, offer)
         runCatching {
             val params = Bundle().apply {
                 putString(AppEventsConstants.EVENT_PARAM_CONTENT_ID, details.productId)
@@ -138,22 +152,20 @@ internal class FacebookEventsLogger(private val application: Application) {
 
     private data class Price(val amountMicros: Long, val currencyCode: String)
 
-    /** First free phase of the default offer, i.e. the trial. */
-    private fun trialPhase(details: ProductDetails): ProductDetails.PricingPhase? =
-        details.subscriptionOfferDetails
-            ?.firstOrNull()
+    /** First free phase of the bought offer, i.e. the trial. */
+    private fun trialPhase(offer: ProductDetails.SubscriptionOfferDetails?): ProductDetails.PricingPhase? =
+        offer
             ?.pricingPhases
             ?.pricingPhaseList
             ?.firstOrNull()
             ?.takeIf { it.priceAmountMicros == 0L }
 
-    /** What the user is actually charged: one-time price, or first paid phase. */
-    private fun paidPrice(details: ProductDetails): Price? {
+    /** What the user is actually charged: one-time price, or first paid phase of the bought offer. */
+    private fun paidPrice(details: ProductDetails, offer: ProductDetails.SubscriptionOfferDetails?): Price? {
         details.oneTimePurchaseOfferDetails?.let {
             return Price(it.priceAmountMicros, it.priceCurrencyCode)
         }
-        val phase = details.subscriptionOfferDetails
-            ?.firstOrNull()
+        val phase = offer
             ?.pricingPhases
             ?.pricingPhaseList
             ?.firstOrNull { it.priceAmountMicros > 0 }

@@ -4,4 +4,11 @@ plugins {
     alias(libs.plugins.kotlin.compose) apply false
 }
 
-tasks.register<PushAndTag>("pushAndTag")
+tasks.register<PushAndTag>("pushAndTag") {
+    // A failing unit test fails these tasks, so the release is not committed, pushed or tagged
+    dependsOn(
+        ":core:testDebugUnitTest",
+        ":core-monetization-billing:testDebugUnitTest",
+        ":core-monetization-ads:testDebugUnitTest",
+    )
+}

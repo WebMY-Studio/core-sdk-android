@@ -26,7 +26,6 @@ class ContentSharing(
 
 class EventSharing(
     val title: String,
-    val description: String? = null,
     val startTime: Long? = null,
     val endTime: Long? = null
 )

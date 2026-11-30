@@ -21,7 +21,6 @@ import us.webmy.core.internal.navigation.SheetController
 import us.webmy.core.theme.AppTheme
 import us.webmy.core.navigation.Navigation
 import us.webmy.core.navigation.Router
-import us.webmy.core.util.ActivityProvider
 
 /**
  * Single-activity host for SDK-based apps. Pure Compose: no XML layout, no fragments.
@@ -49,16 +48,14 @@ import us.webmy.core.util.ActivityProvider
  * ```
  *
  * The back stack lives in the [Router] singleton, so it survives configuration changes.
- * It is not restored after process death — the app restarts at [startScreen].
+ * A fresh launch resets it to [startScreen]; after process death the app also restarts there.
  */
 abstract class WebmyActivity : FragmentActivity() {
 
     private val router: Router get() = WebMY.router
     private val sheetController: SheetController by lazy { ServiceRegistry.resolve() }
 
-    private val activityProvider: ActivityProvider get() = WebMY.activityProvider
-
-    /** Root back stack entry, used on first launch (and after process death). */
+    /** Root back stack entry, used on every fresh launch and after process death. */
     protected abstract fun startScreen(): NavKey
 
     /** Declare one `entry<Key> { ... }` per screen key this app can navigate to. */
@@ -68,8 +65,12 @@ abstract class WebmyActivity : FragmentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
 
-        activityProvider.bindHost(this)
-
+        // The stack lives in a process-wide singleton. A fresh launch (not a rotation or a
+        // restore) must not show screens left from an Activity that was finished earlier.
+        if (savedInstanceState == null) {
+            router.backStack.clear()
+            sheetController.dismiss()
+        }
         if (router.backStack.isEmpty()) {
             router.backStack.add(startScreen())
         }

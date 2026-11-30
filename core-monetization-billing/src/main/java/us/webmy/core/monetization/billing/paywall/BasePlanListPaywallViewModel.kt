@@ -14,10 +14,11 @@ import us.webmy.core.monetization.billing.BillingManager
 import us.webmy.core.analytics.AnalyticsManager
 
 abstract class BasePlanListPaywallViewModel(
+    paywallPlace: String,
     private val config: PlanListPaywallConfig,
     billingManager: BillingManager,
     analyticsManager: AnalyticsManager,
-) : BasePaywallViewModel(billingManager, analyticsManager) {
+) : BasePaywallViewModel(paywallPlace, billingManager, analyticsManager) {
 
     private val selectedPlanFlow = MutableStateFlow(config.defaultSelectedPlanId)
 

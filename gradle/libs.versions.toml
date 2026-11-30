@@ -9,6 +9,7 @@ compose-bom = "2026.09.00"
 google-play-services-ads = "25.4.0"
 firebase-bom = "34.19.0"
 coroutines = "1.11.0"
+junit = "4.13.2"
 billing-ktx = "9.1.0"
 okhttp3 = "5.5.0"
 retrofit2 = "3.0.0"
@@ -128,6 +129,8 @@ firebase-crashlytics = { module = "com.google.firebase:firebase-crashlytics" }
 firebase-config = { module = "com.google.firebase:firebase-config" }
 
 coroutines = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-android", version.ref = "coroutines" }
+junit = { module = "junit:junit", version.ref = "junit" }
+coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
 
 billingclient = { module = "com.android.billingclient:billing-ktx", version.ref = "billing-ktx" }
 

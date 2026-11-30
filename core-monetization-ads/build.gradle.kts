@@ -21,6 +21,11 @@ android {
     publishing {
         singleVariant("release")
     }
+
+    // Android framework calls in JVM unit tests return 0/false/null instead of throwing
+    testOptions {
+        unitTests.isReturnDefaultValues = true
+    }
 }
 
 kotlin {
@@ -132,6 +137,9 @@ dependencies {
     implementation(libs.unity3d.unityads.adapter)
     implementation(libs.unity3d.verve.adapter)
     implementation(libs.unity3d.vungle.adapter)
+
+    testImplementation(libs.junit)
+    testImplementation(libs.coroutines.test)
 }
 
 configureMavenPublishing("core-monetization-ads")

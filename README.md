@@ -34,19 +34,20 @@ dependencyResolutionManagement {
     repositories {
         google(); mavenCentral()
         maven("https://jitpack.io")
-        maven("https://artifactory.appodeal.com/appodeal") // only if using ads
+        maven("https://artifactory.appodeal.com/appodeal") // only with :core-monetization-ads
+        maven("https://verve.jfrog.io/artifactory/verve-gradle-release/") // only with :core-monetization-ads
     }
 }
 
 // app/build.gradle.kts
 dependencies {
-    implementation("com.github.WebMY-Studio.core-sdk-android:core:1.0.0")
+    implementation("com.github.WebMY-Studio.core-sdk-android:core:<version>")
 
     // Billing + Apphud only, no ad SDKs (subscription-only apps):
-    implementation("com.github.WebMY-Studio.core-sdk-android:core-monetization-billing:1.0.0") // optional
+    implementation("com.github.WebMY-Studio.core-sdk-android:core-monetization-billing:<version>") // optional
 
     // OR: Billing + Ads + Apphud + Appodeal mediation adapters:
-    implementation("com.github.WebMY-Studio.core-sdk-android:core-monetization-ads:1.0.0") // optional
+    implementation("com.github.WebMY-Studio.core-sdk-android:core-monetization-ads:<version>") // optional
 }
 ```
 
@@ -82,8 +83,8 @@ The SDK logs exactly three Meta events from `:core-monetization-billing`:
 
 | Event | Raw name | When |
 |---|---|---|
-| `First_Open` | `First_Open` (custom) | Once per install, on first SDK init |
-| `StartTrial` | `fb_mobile_start_trial` | A subscription with a free trial phase was actually purchased (not a button tap) |
+| `first_open` | `first_open` (custom) | Once per install, on the first app start after `initBilling`; marked as sent only after the Facebook SDK accepted it |
+| `StartTrial` | `StartTrial` | A subscription offer with a free trial phase was actually purchased (not a button tap) |
 | `Purchase` | `fb_mobile_purchase` | A direct purchase without a trial, or a trial that converted to paid |
 
 Trial conversion is detected client-side: the trial end time is persisted at `StartTrial`, and if `queryPurchases` still returns the subscription past that time on a later launch, Play has billed the user and `Purchase` is logged once. A trial cancelled before its end never produces a `Purchase`. Events carry price, currency, product id and `fb_order_id` for server-side deduplication; restored purchases are never logged.
@@ -104,7 +105,9 @@ class MyApp : Application() {
                 application = this,
                 amplitudeKey = BuildConfig.AMPLITUDE_KEY,           // optional
                 remoteConfigUpdateInterval = 1.hours,               // optional
+                remoteConfigDefaults = mapOf("welcome_message" to "Hello"), // optional
                 network = NetworkConfig(enableHttpLogging = BuildConfig.DEBUG),
+                onError = { error -> logAndRecordToCrashlytics(error) },   // optional, this is the default
             )
         )
         WebMY.installUi(
@@ -112,11 +115,15 @@ class MyApp : Application() {
         )
 
         // Optional add-ons
-        WebMY.initBilling(
+        WebMY.initBilling(                                          // connects to Play right away
             subscriptionProductIds = setOf("yearly_premium"),
+            oneTimeProductIds = setOf("coins_100"),
+            consumableProductIds = setOf("coins_100"),
             premiumProductIds = setOf("yearly_premium"),
+            onConsumablePurchased = { purchase -> wallet.deliver(purchase) }, // required with consumables
         )
         WebMY.initAds(BuildConfig.APPODEAL_KEY)                     // requires initBilling first
+        WebMY.ads.init()                                            // starts Appodeal; without it no ad is shown
     }
 }
 
@@ -154,9 +161,11 @@ class HomeViewModel : BaseViewModel() {
 
 In composables: `WebMY.router.go(Navigation.Back)`.
 
-Available events: `Screen`, `Root`, `Back`, `PopUpTo`, `Browser`, `Email`, `GooglePlay`, `RateApp`, `Finish`, `Sheet`, `DismissSheet`, `Auth.OneTime/Session`.
+Available events: `Screen`, `Root`, `Back`, `PopUpTo`, `Browser`, `Email`, `GooglePlay`, `RateApp`, `Finish`, `Sheet`, `DismissSheet`. Failures are `SdkError`s: `NoForegroundActivity`, `Navigation.NoAppFound` (no app for the intent), `Navigation.KeyNotInBackStack` (`PopUpTo` with an unknown key).
 
-Screen keys are Navigation 3 `NavKey`s — plain data classes/objects carrying their own arguments; the back stack lives in the `Router` singleton and survives configuration changes (not process death — the app restarts at `startScreen()`).
+`navigateWhenResumed(nav)` waits until a `WebmyActivity` is resumed, then navigates; its failures go to `onError`.
+
+Screen keys are Navigation 3 `NavKey`s — plain data classes/objects carrying their own arguments; the back stack lives in the `Router` singleton and survives configuration changes. A fresh launch of `WebmyActivity` (not a rotation) resets it to `startScreen()`; after process death the app also restarts there.
 
 ---
 
@@ -181,9 +190,13 @@ class PaywallViewModel : BaseViewModel() {
 }
 ```
 
-`Product.OneTime(consumable = true)` products auto-`consume`; subscriptions + non-consumables auto-`acknowledge`. Both have exponential-backoff retry. Auto-reconnects on billing service disconnect.
+Billing connects in `initBilling`. `billing.state` is `Connecting`, `Ready` or `Failed(error)`; a failed connection is retried in the background, `billing.retry()` retries now.
 
-Pre-built paywall ViewModels in `us.webmy.core.monetization.billing.paywall`: `BaseOfferPaywallViewModel`, `BasePlanListPaywallViewModel` — subclass them and pass `WebMY.billing` / `WebMY.analytics` (plus your config) to the super constructor.
+Subscriptions + non-consumables auto-`acknowledge`, with retry. Consumables are delivered through `onConsumablePurchased` from `initBilling`: right after the purchase, after a pending payment completes, and on app start for purchases not delivered earlier. Return `true` once the item is delivered; only then the SDK consumes the purchase. Deliver consumables only there, not on `PurchaseOutcome.Success`. A purchase can arrive twice, so skip known `purchaseToken`s (return `true`).
+
+`Product.Subscription.offers` lists the base plans and offers; `billing.purchase(productId, offerToken)` buys a specific one, without `offerToken` it buys `defaultOffer` (the first one Play returned).
+
+Pre-built paywall ViewModels in `us.webmy.core.monetization.billing.paywall`: `BaseOfferPaywallViewModel`, `BasePlanListPaywallViewModel` — subclass them and pass `paywallPlace`, your config, `WebMY.billing` and `WebMY.analytics` to the super constructor. They expose `purchaseState` (`Idle`, `InProgress`, `Pending`, `Failed`) and `billingState`; override `onPurchaseSuccess(productId)` to change what happens after a purchase (default: back).
 
 ---
 
@@ -193,14 +206,24 @@ Pre-built paywall ViewModels in `us.webmy.core.monetization.billing.paywall`: `B
 class GameViewModel : BaseViewModel() {
     private val ads = WebMY.displayAd
 
+    val watchAdAvailable: StateFlow<Boolean> = ads.rewardReady(placement = "double_coins") // false offline
+
     fun onLevelComplete() = ads.showInterstitial(source = "level_end")
-    fun onWatchAd() = ads.showReward(placement = "double_coins") { rewarded ->
-        if (rewarded) grantCoins(20)
+
+    fun onWatchAd() = viewModelScope.launch {
+        when (ads.showReward(placement = "double_coins")) {
+            RewardResult.Rewarded -> grantCoins(20)
+            RewardResult.NotFinished -> Unit
+            RewardResult.Unavailable -> showMessage("Ad is not available, try later") // no ad loaded, offline, show failed
+            RewardResult.Premium -> grantCoins(20) // premium user, no ad shown; or hide the button
+        }
     }
 }
 ```
 
-Premium check + interstitial throttle are built in. Skip threshold via `InterstitialThrottleConfig` passed to `WebMY.initAds(throttleConfigProvider = { ... })`.
+The SDK never grants a reward: `showReward` suspends until the ad is closed and reports what happened. Bind the "watch ad" button to `rewardReady(placement)`, so it is hidden or disabled while no ad is loaded.
+
+Premium check + interstitial throttle are built in. Skip threshold via `InterstitialThrottleConfig` passed to `WebMY.initAds(throttleConfigProvider = { ... })`; the provider's first successful result is kept for the process lifetime, a failure falls back to `InterstitialThrottleConfig.Default` and goes to `onError`.
 
 ---
 
@@ -208,7 +231,7 @@ Premium check + interstitial throttle are built in. Skip threshold via `Intersti
 
 ```kotlin
 class GameViewModel : BaseViewModel() {
-    val isPremium: Flow<Boolean> = WebMY.premium.isPremiumFlow
+    val premiumState: StateFlow<PremiumState> = WebMY.premium.premiumState // Unknown / Premium / Free
 
     suspend fun unlockLevel() {
         if (WebMY.premium.isPremium()) doIt() else navigateTo(screen(PaywallKey))
@@ -216,7 +239,7 @@ class GameViewModel : BaseViewModel() {
 }
 ```
 
-Checks `purchasedIds` against `premiumProductIds` from `initBilling`. Empty set ⇒ any purchase counts as premium.
+Premium = a purchased product from `premiumProductIds`; empty set ⇒ any purchased non-consumable product. The last known state is stored and kept across restarts and billing errors, so `Unknown` happens only on the first launch until Play answers. `isPremium()` waits up to 2 s while the state is `Unknown`, then returns `false`.
 
 ---
 
@@ -232,9 +255,7 @@ class LockViewModel : BaseViewModel() {
 }
 ```
 
-Or via Router: `navigateTo(Navigation.Auth.Session(onResult = { ... }))`.
-
-Requires a `FragmentActivity` (`WebmyActivity` qualifies).
+Safe to call from a ViewModel `init`: waits up to 5 s for a resumed Activity. Without a screen lock it opens the system settings and continues when the user comes back. Never throws; failures are `SdkError.Biometrics.Unavailable`, `SdkError.Biometrics.Failed` (`isCancelledByUser`), `NoForegroundActivity`, `NotSupported` (Activity is not a `FragmentActivity`; `WebmyActivity` is).
 
 ---
 
@@ -261,7 +282,7 @@ prefs.edit {
 val msg = WebMY.remoteConfig.getString("welcome_message").getOrElse { "Hello" }
 ```
 
-Suspend; first call waits for fetch+activate. Enable by passing `remoteConfigUpdateInterval` in `WebMYConfig` — the accessor throws otherwise.
+Suspend; the first call waits for the first fetch attempt. If it fails, values come from the last successful fetch or from `remoteConfigDefaults`, and the fetch is retried in the background. Failures: `SdkError.RemoteConfig.MissingKey`, `SdkError.RemoteConfig.WrongType`. Enable by passing `remoteConfigUpdateInterval` in `WebMYConfig` — the accessor throws otherwise.
 
 ---
 
@@ -272,7 +293,7 @@ WebMY.analytics.logEvent("button_click", mapOf("screen" to "home"))  // Amplitud
 WebMY.analytics.logFirebase("level_up", bundleOf("level" to 5))       // Firebase
 ```
 
-Amplitude only if `amplitudeKey` passed to config. Firebase requires `google-services.json` + plugin.
+Amplitude only if `amplitudeKey` passed to config; events go to the EU data center unless `amplitudeServerZone = AmplitudeServerZone.US`. Firebase requires `google-services.json` + plugin.
 
 ---
 
@@ -303,32 +324,141 @@ Light and dark palettes are built in. Custom themes: subclass `ColorsPalette`, w
 ## Modules
 
 - **`:core`** — everything above except billing/ads. Single artifact, pulls Compose + Material 3 + Navigation 3 + OkHttp + Retrofit + Firebase + Amplitude.
-- **`:core-monetization-billing`** — Billing + Apphud + paywalls only. No ad SDKs, no `AD_ID` permission, no Appodeal/Verve maven repos needed. Opt-in.
+- **`:core-monetization-billing`** — Billing + Apphud + paywalls only. No ad SDKs, no Appodeal/Verve maven repos needed. The Facebook SDK it bundles declares the `com.google.android.gms.permission.AD_ID` permission; remove it in the app manifest with `tools:node="remove"` if the app must not declare it. Opt-in.
 - **`:core-monetization-ads`** — Billing + Ads + Apphud + Appodeal mediation adapters (superset of `:core-monetization-billing`). Opt-in.
 
-Init order: `init` → `installUi` → `initBilling` → `initAds`.
+Init order: `init` first; `installUi`, `initBilling`, `initApphud` in any order after it; `initAds` after `initBilling`.
 
 ---
 
 ## Error model
 
-All thrown errors extend `SdkError` (`us.webmy.core.SdkError`):
-```
-SdkError.NoForegroundActivity
-SdkError.NotSupported(reason)
-SdkError.BindingMissing(name)
-SdkError.Network.{ EmptyBody, HttpError(code, message), Io(cause) }
-SdkError.Billing.{ FlowFailed(message), NotAcknowledged(token), Disconnected }
-SdkError.Ads.{ LoadFailed(placement), ShowFailed(placement), NotInitialized }
-```
+Failures the SDK reports are `SdkError`s (`us.webmy.core.SdkError`), grouped by area: `Navigation`, `Billing`, `Ads`, `RemoteConfig`, `Biometrics`, plus `NoForegroundActivity`, `NotSupported` and `Unexpected` (an exception caught inside an SDK coroutine instead of crashing the app).
 
-`BillingManager.purchase()` returns `PurchaseOutcome.Failed(SdkError.Billing)` instead of throwing.
+An error reaches the app one way:
+- returned to the caller: `Result.failure` (`Router.go`, biometrics, remote config), `PurchaseOutcome.Failed`;
+- or, when no caller waits for it, passed to `WebMYConfig.onError`: billing connection failures, products missing in Play, failed acknowledge/consume, a throwing `onConsumablePurchased`, remote config fetch failures, Appodeal init and show failures, a throwing `throttleConfigProvider`, `navigateWhenResumed` failures, review flow failures, `SdkError.Unexpected`.
+
+The default `onError` is `logAndRecordToCrashlytics`: logcat + Crashlytics non-fatal.
+
+What still throws: accessors before their init call (`IllegalStateException`), invalid `initBilling` / `InterstitialThrottleConfig` arguments (`IllegalArgumentException`), and `WebMY.sharing` functions (`SdkError.NoForegroundActivity`, or `ActivityNotFoundException` when no app handles the intent).
+
+---
+
+## Migration from 1.0.x to 1.1.0
+
+1.1.0 changes public API. Most changes fail to compile, so the compiler finds them; the ones marked "Behavior" compile but work differently.
+
+### Init
+
+- `WebMYConfig` got new optional parameters: `amplitudeServerZone` (default `EU`, as before), `remoteConfigDefaults`, `onError`. Pass config arguments by name: positional calls after `amplitudeKey` no longer line up.
+- `initAds(appodealKey, testMode, throttleConfigProvider)`: `testMode` is new and second. `initAds(key) { ... }` still compiles; `initAds(key, { ... })` does not — name the argument.
+- Behavior: a repeated `installUi` / `initBilling` / `initAds` call logs a warning and does nothing (it used to throw).
+- Behavior: `initBilling` connects to Google Play right away (it used to wait for the first `WebMY.billing` / `WebMY.premium` access).
+
+### Errors
+
+- New `WebMYConfig.onError` receives errors no caller waits for; the default logs them and records Crashlytics non-fatals. See [Error model](#error-model).
+- Removed `SdkError` subclasses: `NotImplemented`, `NoHostActivity`, `BindingMissing`, `Network.*`, `Billing.NotAcknowledged`, `Billing.Disconnected`, `Ads.LoadFailed`, `Ads.NotInitialized`. `Ads.ShowFailed(placement)` became `Ads.ShowFailed(adType)`.
+
+### Navigation
+
+- `Navigation.Auth.OneTime` / `Navigation.Auth.Session` are removed. Call biometrics directly:
+  ```kotlin
+  // 1.0.x
+  navigateTo(Navigation.Auth.Session(onResult = { it.onSuccess { unlock() } }))
+  // 1.1.0
+  viewModelScope.launch { WebMY.biometrics.performSessionAuthentication().onSuccess { unlock() } }
+  ```
+- `navigateWhenResumed(nav)` returns `Unit` (was `Result<Job>`). It waits for a resumed `WebmyActivity`; failures go to `onError`.
+- `ActivityProvider.bindHost()` / `requireHost()` are removed; use `current`, `requireCurrent()` or the new `resumed: StateFlow<Activity?>`.
+- Behavior: `Router.go` failures are `SdkError`s: `SdkError.Navigation.NoAppFound` instead of `ActivityNotFoundException`. `PopUpTo` with a key that is not in the stack returns `failure(SdkError.Navigation.KeyNotInBackStack)` (it used to return success and do nothing). `GooglePlay` without a resumed Activity returns `failure` instead of throwing.
+- Behavior: a fresh launch of `WebmyActivity` (not a rotation) resets the back stack to `startScreen()`. Before, a stack left by a finished Activity was shown again.
+
+### Biometrics
+
+- `AuthenticationCancelledException` is removed. Failures are `SdkError.Biometrics.Failed` (`errorCode`, `isCancelledByUser`) and `SdkError.Biometrics.Unavailable`.
+- Behavior: biometrics never throw. A missing Activity or a non-`FragmentActivity` comes back as `Result.failure`. The call waits up to 5 s for a resumed Activity, so it works from a ViewModel `init`.
+
+### Onboarding
+
+- `OnboardingModel` is removed: delete `: OnboardingModel` and `override val index` from page models. `BaseOnboardingViewModel<T>` takes any `T`.
+- `currentItem` is a `Flow<T>` (was `MutableSharedFlow<T>`) and shows the first page without an `onItemSelected` call. New `currentPage: StateFlow<Int>` for the pager.
+
+### Remote config
+
+- Behavior: a key with no fetched and no default value returns `failure(SdkError.RemoteConfig.MissingKey)` (it used to return `success("")`, `false` or `0`). Add such keys to `remoteConfigDefaults` or handle the failure.
+- Behavior: if the first fetch fails, getters no longer wait forever; they return cached or default values.
+- Behavior: `remoteConfigUpdateInterval` is applied in seconds as intended. In 1.0.x milliseconds went into a seconds field, so `1.hours` meant about 41 days between fetches.
+
+### Billing
+
+- Consumables: `initBilling(onConsumablePurchased = ...)` is required when `consumableProductIds` is not empty. Move item delivery from `PurchaseOutcome.Success` into it:
+  ```kotlin
+  // 1.0.x
+  if (billing.purchase("coins_100") == PurchaseOutcome.Success) wallet.add(100)
+  // 1.1.0
+  WebMY.initBilling(
+      oneTimeProductIds = setOf("coins_100"),
+      consumableProductIds = setOf("coins_100"),
+      onConsumablePurchased = { purchase ->
+          if (!wallet.isDelivered(purchase.purchaseToken)) wallet.add(100 * purchase.quantity, purchase.purchaseToken)
+          true
+      },
+  )
+  ```
+  It also receives purchases that 1.0.x consumed without telling the app (pending payments, app killed after payment).
+- `Product.Subscription(offerToken, phases)` became `Product.Subscription(offers)`. `phases` still works and returns the phases of `defaultOffer`; `subscription.offerToken` becomes `subscription.defaultOffer.offerToken`.
+- `BillingManager` has new members `state`, `retry()` and `purchase(productId, offerToken = null)`; fakes implementing it need them.
+- `PremiumUseCase.isPremiumFlow` is an extension now (import `us.webmy.core.monetization.billing.isPremiumFlow`); the interface member is `premiumState: StateFlow<PremiumState>`. Fakes implement `premiumState`.
+- Behavior: premium survives restarts and billing errors (stored on disk), so premium users no longer see ads while offline or before billing connects. `isPremium()` waits up to 2 s on the very first launch.
+- Behavior: with an empty `premiumProductIds`, any purchased non-consumable product makes the user premium (in 1.0.x nobody was premium).
+
+### Paywalls
+
+- Pass `paywallPlace` as the first constructor argument and delete `override val originProperty`:
+  ```kotlin
+  // 1.0.x
+  class MyPaywallViewModel : BasePlanListPaywallViewModel(config, WebMY.billing, WebMY.analytics) {
+      override val originProperty = "onboarding"
+  }
+  // 1.1.0
+  class MyPaywallViewModel : BasePlanListPaywallViewModel("onboarding", config, WebMY.billing, WebMY.analytics)
+  ```
+- `OfferUiState.getFormattedDiscount()` returns `String?` (null when the regular price is 0).
+- New: `purchaseState`, `billingState`, `onPurchaseErrorShown()`, `onRetryClick()`, `onPurchaseSuccess(productId)`. Show an error from `purchaseState`: 1.0.x showed nothing on a failed purchase.
+- Behavior: `BaseOfferPaywallViewModel` takes the regular (crossed-out) price from the last phase of the base plan, not the first one, so a trial phase no longer shows as the regular price.
+
+### Ads
+
+- Rewarded ads return a result instead of calling back:
+  ```kotlin
+  // 1.0.x
+  ads.showReward(placement = "coins") { rewarded -> if (rewarded) grantCoins() }
+  // 1.1.0
+  viewModelScope.launch {
+      when (ads.showReward(placement = "coins")) {
+          RewardResult.Rewarded -> grantCoins()
+          RewardResult.Premium -> grantCoins() // or hide the button for premium users
+          RewardResult.Unavailable -> showMessage("Ad is not available, try later")
+          RewardResult.NotFinished -> Unit
+      }
+  }
+  ```
+  `grantWhenPremium` is removed. Bind the "watch ad" button to the new `rewardReady(placement)`. `AdsManager.showReward` changed the same way.
+- `InterstitialThrottleConfig` rejects `skipAdsAmount < 1` and `firstSkipAdsAmount < 0` with `IllegalArgumentException`. A throwing `throttleConfigProvider` no longer crashes the app: the default config is used and the error goes to `onError`.
+
+### Other
+
+- `EventSharing.description` is removed (it was never passed to the calendar).
+- Behavior: `WebMY.preferences` now lives in the `webmy_prefs` file. Values from the old file (named after your `Application` class) are copied on the first start, then the old file is deleted. Code that opened the old file by name must use `WebMY.preferences`.
+- Behavior: `:core` no longer sets `android:networkSecurityConfig`. Cleartext traffic stays blocked (the Android default since API 28); a `tools:replace` that resolved the merge conflict can be removed.
 
 ---
 
 ## Migration from 0.x
 
-**Koin is gone.** The SDK no longer starts, loads, or exposes Koin. `KoinMode`, the `extraModules` parameter of `WebMY.init`, and `BaseViewModel : KoinComponent` are removed. Resolve SDK services via `WebMY.<accessor>`; if your app uses Koin, bridge with `single { WebMY.billing }` etc. Custom `ThemePalette`s move from `extraModules` + `named(...)` to `WebMY.installUi(extraPalettes = ...)` (duplicate palette ids now resolve last-wins).
+**Koin is gone.** The SDK no longer starts, loads, or exposes Koin. `KoinMode`, the `extraModules` parameter of `WebMY.init`, and `BaseViewModel : KoinComponent` are removed. Resolve SDK services via `WebMY.<accessor>`; if your app uses Koin, bridge with `single { WebMY.billing }` etc. Custom `ThemePalette`s move from `extraModules` + `named(...)` to `WebMY.installUi(extraPalettes = ...)` (for duplicate palette ids, `get` / `palette` / `isDark` use the last one, while `themes` lists both).
 
 **Packages are flattened.** Old FQN → new FQN:
 
@@ -357,12 +487,14 @@ Implementation classes (`Real*`, `WebmyRouter`, `SheetController`, biometrics da
 
 ## Gotchas
 
-- `WebMY.init` is idempotent — second call is a no-op.
-- Call `installUi()` after `init()` and before `initBilling/initAds`.
+- Every init function (`init`, `installUi`, `initBilling`, `initApphud`, `initAds`) runs once and is thread-safe; a repeated call logs a warning and does nothing.
+- `initAds` only registers the ads services; call `WebMY.ads.init()` once after it to start Appodeal.
+- `init` goes first. `installUi`, `initBilling`, `initApphud` work in any order after it; `initAds` needs `initBilling`.
 - `initAds` requires `initBilling` first (it needs `PremiumUseCase`) and fails fast with a clear message otherwise.
-- `consumableProductIds` must be a subset of `oneTimeProductIds`.
+- `consumableProductIds` must be a subset of `oneTimeProductIds`, and `onConsumablePurchased` is required when it is not empty.
 - `RemoteConfigManager` only registered if `remoteConfigUpdateInterval` is non-null.
 - Biometrics requires `FragmentActivity` (`WebmyActivity` qualifies).
+- Upgrading from 1.0.x: see [Migration from 1.0.x to 1.1.0](#migration-from-10x-to-110).
 - Anything under `us.webmy.core.internal.*` (marked `@InternalWebmyApi`) is not API — opting in from app code means accepting breakage without notice.
 
 ---

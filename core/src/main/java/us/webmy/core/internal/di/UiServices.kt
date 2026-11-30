@@ -27,7 +27,6 @@ internal fun registerUiServices(extraPalettes: List<ThemePalette>) = with(Servic
     register<Router> {
         WebmyRouter(
             activityProvider = resolve(),
-            biometricsService = resolve(),
             sheetController = resolve(),
         )
     }

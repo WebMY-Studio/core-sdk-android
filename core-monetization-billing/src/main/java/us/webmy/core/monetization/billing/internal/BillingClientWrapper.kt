@@ -18,12 +18,18 @@ import com.android.billingclient.api.consumePurchase
 import com.android.billingclient.api.queryProductDetails
 import com.android.billingclient.api.queryPurchasesAsync
 import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
 import us.webmy.core.SdkError
+import us.webmy.core.util.suspendRunCatching
+import kotlin.coroutines.resume
+import kotlin.time.Duration.Companion.seconds
+
+private val CONNECT_TIMEOUT = 30.seconds
 
 internal class BillingClientWrapper(
     application: Application,
     listener: PurchasesUpdatedListener,
-    onDisconnected: () -> Unit,
+    private val onDisconnected: () -> Unit,
 ) {
 
     private val pendingPurchaseParams = PendingPurchasesParams.newBuilder()
@@ -33,32 +39,37 @@ internal class BillingClientWrapper(
 
     val client: BillingClient = BillingClient.newBuilder(application)
         .enablePendingPurchases(pendingPurchaseParams)
+        // After a disconnect, the next API call reconnects by itself
+        .enableAutoServiceReconnection()
         .setListener(listener)
         .build()
 
-    private val disconnectCallback = onDisconnected
+    suspend fun connect(): Result<Unit> = withTimeoutOrNull(CONNECT_TIMEOUT) {
+        suspendCancellableCoroutine { cont ->
+            client.startConnection(object : BillingClientStateListener {
+                override fun onBillingSetupFinished(billingResult: BillingResult) {
+                    val result =
+                        if (billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
+                            Result.success(Unit)
+                        } else {
+                            Result.failure(
+                                SdkError.Billing.FlowFailed("Setup failed: ${billingResult.responseCode} ${billingResult.debugMessage}")
+                            )
+                        }
+                    if (cont.isActive) cont.resume(result)
+                }
 
-    suspend fun connect(): Result<Unit> = suspendCancellableCoroutine { cont ->
-        client.startConnection(object : BillingClientStateListener {
-            override fun onBillingSetupFinished(billingResult: BillingResult) {
-                val result =
-                    if (billingResult.responseCode == BillingClient.BillingResponseCode.OK) {
-                        Result.success(Unit)
-                    } else {
-                        Result.failure(
-                            SdkError.Billing.FlowFailed("Setup failed: ${billingResult.responseCode} ${billingResult.debugMessage}")
-                        )
+                override fun onBillingServiceDisconnected() {
+                    if (cont.isActive) {
+                        cont.resume(Result.failure(SdkError.Billing.FlowFailed("Billing service disconnected during setup")))
                     }
-                if (!cont.isCompleted) cont.resumeWith(Result.success(result))
-            }
+                    onDisconnected()
+                }
+            })
+        }
+    } ?: Result.failure(SdkError.Billing.FlowFailed("Billing setup timed out after $CONNECT_TIMEOUT"))
 
-            override fun onBillingServiceDisconnected() {
-                disconnectCallback.invoke()
-            }
-        })
-    }
-
-    suspend fun queryPurchases(productType: String): Result<List<Purchase>> = runCatching {
+    suspend fun queryPurchases(productType: String): Result<List<Purchase>> = suspendRunCatching {
         val params = QueryPurchasesParams.newBuilder().setProductType(productType).build()
         val result = client.queryPurchasesAsync(params)
         if (result.billingResult.responseCode != BillingClient.BillingResponseCode.OK) {
@@ -70,8 +81,8 @@ internal class BillingClientWrapper(
     suspend fun queryProductDetails(
         productIds: Set<String>,
         productType: String,
-    ): Result<List<ProductDetails>> = runCatching {
-        if (productIds.isEmpty()) return@runCatching emptyList()
+    ): Result<List<ProductDetails>> = suspendRunCatching {
+        if (productIds.isEmpty()) return@suspendRunCatching emptyList()
         val params = QueryProductDetailsParams.newBuilder()
             .setProductList(
                 productIds.map {
@@ -88,6 +99,7 @@ internal class BillingClientWrapper(
         result.productDetailsList.orEmpty()
     }
 
+    /** Must be called on the main thread. */
     fun launchBillingFlow(activity: Activity, params: BillingFlowParams): BillingResult =
         client.launchBillingFlow(activity, params)
 
@@ -96,17 +108,15 @@ internal class BillingClientWrapper(
             .setPurchaseToken(purchaseToken)
             .build()
         client.acknowledgePurchase(params) { result ->
-            if (!cont.isCompleted) {
-                cont.resumeWith(
-                    Result.success(result.responseCode == BillingClient.BillingResponseCode.OK)
-                )
+            if (cont.isActive) {
+                cont.resume(result.responseCode == BillingClient.BillingResponseCode.OK)
             }
         }
     }
 
     suspend fun consume(purchaseToken: String): Boolean {
         val params = ConsumeParams.newBuilder().setPurchaseToken(purchaseToken).build()
-        val result = runCatching { client.consumePurchase(params) }.getOrNull() ?: return false
+        val result = suspendRunCatching { client.consumePurchase(params) }.getOrNull() ?: return false
         return result.billingResult.responseCode == BillingClient.BillingResponseCode.OK
     }
 }

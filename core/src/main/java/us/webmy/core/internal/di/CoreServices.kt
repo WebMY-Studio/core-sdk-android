@@ -7,6 +7,7 @@ import com.google.firebase.analytics.FirebaseAnalytics
 import okhttp3.Cache
 import okhttp3.OkHttpClient
 import okhttp3.logging.HttpLoggingInterceptor
+import us.webmy.core.AmplitudeServerZone
 import us.webmy.core.WebMYConfig
 import us.webmy.core.network.NetworkApiCreator
 import us.webmy.core.internal.network.RealNetworkApiCreator
@@ -38,7 +39,10 @@ internal fun registerCoreServices(config: WebMYConfig) = with(ServiceRegistry) {
     val remoteConfigInterval = config.remoteConfigUpdateInterval
     if (remoteConfigInterval != null) {
         register<RemoteConfigManager> {
-            RealRemoteConfigManager(remoteConfigInterval.inWholeMilliseconds)
+            RealRemoteConfigManager(
+                minimumFetchIntervalSeconds = remoteConfigInterval.inWholeSeconds,
+                defaults = config.remoteConfigDefaults,
+            )
         }
     }
 
@@ -52,7 +56,10 @@ internal fun registerCoreServices(config: WebMYConfig) = with(ServiceRegistry) {
                 Configuration(
                     apiKey = amplitudeKey,
                     context = config.application,
-                    serverZone = ServerZone.EU
+                    serverZone = when (config.amplitudeServerZone) {
+                        AmplitudeServerZone.US -> ServerZone.US
+                        AmplitudeServerZone.EU -> ServerZone.EU
+                    },
                 )
             )
         } else {

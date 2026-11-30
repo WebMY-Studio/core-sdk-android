@@ -3,18 +3,8 @@ package us.webmy.core.internal.util
 import us.webmy.core.internal.InternalWebmyApi
 import android.app.Application
 
+/** True for builds with `android:debuggable`, which AGP sets for the debug build type. */
 @InternalWebmyApi
 fun Application.isHostDebuggable(): Boolean {
     return (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE) != 0
-}
-
-@InternalWebmyApi
-fun Application.isHostInDebugMode(): Boolean {
-    return runCatching {
-        val clazz = Class.forName("${packageName}.BuildConfig")
-        val field = clazz.getField("DEBUG")
-        field.getBoolean(null)
-    }.getOrElse {
-        isHostDebuggable()
-    }
 }
