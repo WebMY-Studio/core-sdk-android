@@ -1,11 +1,13 @@
 package us.webmy.core.monetization.billing.paywall
 
+import androidx.annotation.StringRes
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import us.webmy.core.R
 import us.webmy.core.SdkError
 import us.webmy.core.analytics.AnalyticsManager
 import us.webmy.core.monetization.billing.BillingManager
@@ -25,6 +27,20 @@ sealed interface PurchaseUiState {
     /** Show the error, then call [BasePaywallViewModel.onPurchaseErrorShown]. */
     data class Failed(val error: SdkError.Billing) : PurchaseUiState
 }
+
+/**
+ * Translated text to show the user under the purchase button, or null when there is nothing to
+ * say. [PurchaseUiState.Failed] gives a generic "try again" text: the error does not tell a
+ * network failure from Play being unavailable. A failed purchase stays on screen until the next
+ * tap, which moves the state to [PurchaseUiState.InProgress].
+ */
+@get:StringRes
+val PurchaseUiState.messageRes: Int?
+    get() = when (this) {
+        is PurchaseUiState.Failed -> R.string.paywall_purchase_failed
+        PurchaseUiState.Pending -> R.string.paywall_purchase_pending
+        PurchaseUiState.Idle, PurchaseUiState.InProgress -> null
+    }
 
 /**
  * @param paywallPlace sent as `paywall_place` with every paywall analytics event.

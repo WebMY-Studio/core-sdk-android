@@ -5,7 +5,7 @@ Reference for AI coding agents (Claude Code, Cursor, Copilot, etc.) implementing
 This file describes the *consumer-side* API surface — how to obtain SDK services, how to navigate, how to gate ads behind purchases, how to extend.
 
 > **Always fetch the version matching the consumer's SDK version**, e.g.
-> `https://raw.githubusercontent.com/WebMY-Studio/core-sdk-android/1.1.0/AGENTS.md`
+> `https://raw.githubusercontent.com/WebMY-Studio/core-sdk-android/1.1.1/AGENTS.md`
 
 **Since v1.0.0 the SDK has no DI framework.** Koin is gone entirely. Services are resolved via typed accessors on the `WebMY` object (`WebMY.analytics`, `WebMY.router`, `WebMY.billing`, …). There is no `by inject()`, no `koinInject()`, no `koinViewModel()`, no `extraModules`, no `KoinMode`. If the consumer app uses its own DI (Koin, Hilt, manual), bridge SDK services into it: `single { WebMY.billing }`.
 
@@ -305,7 +305,7 @@ Subclasses available:
 - `BasePlanListPaywallViewModel(paywallPlace, config: PlanListPaywallConfig, billingManager, analyticsManager)` — selectable plan list. UI state: `PaywallUiState` (wraps `SubscriptionsUiModel` per plan).
 
 Both extend `BasePaywallViewModel(paywallPlace, billingManager, analyticsManager)`, which pre-wires `purchase()` + `paywall_shown` / `purchase_*` analytics events (with `paywall_place`) and exposes:
-- `purchaseState: StateFlow<PurchaseUiState>` — `Idle`, `InProgress`, `Pending`, `Failed(error)`; after showing the error call `onPurchaseErrorShown()`.
+- `purchaseState: StateFlow<PurchaseUiState>` — `Idle`, `InProgress`, `Pending`, `Failed(error)`; after showing the error call `onPurchaseErrorShown()`. `purchaseState.messageRes` (since 1.1.1) is a translated string for `Failed` ("try again") and `Pending` ("waiting for confirmation"), null otherwise; show it under the purchase button. A `Failed` text goes away on the next tap, which sets `InProgress`.
 - `billingState: StateFlow<BillingState>` — on `Failed` show an error with a button calling `onRetryClick()`.
 - `protected open fun onPurchaseSuccess(productId)` — default `Navigation.Back`.
 
@@ -657,7 +657,7 @@ When adding ad gating:
 
 This document is **versioned with the SDK**. To pin docs to a specific SDK version:
 ```
-https://raw.githubusercontent.com/WebMY-Studio/core-sdk-android/1.1.0/AGENTS.md
+https://raw.githubusercontent.com/WebMY-Studio/core-sdk-android/1.1.1/AGENTS.md
 ```
 Or `main` for the latest:
 ```

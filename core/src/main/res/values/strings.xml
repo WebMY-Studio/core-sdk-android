@@ -26,6 +26,8 @@
     <string name="paywall_btn_text_continue">Continue</string>
     <string name="paywall_price_placeholder">%1$s %2$s per %3$s</string> <!--399.99 zl per year -->
     <string name="paywall_price_placeholder_2">%1$s %2$s/%3$s</string> <!--399.99 zl/week -->
+    <string name="paywall_purchase_failed">The purchase didn\'t go through. Please try again.</string>
+    <string name="paywall_purchase_pending">Your payment is waiting for confirmation. Access opens once it\'s confirmed.</string>
 
     <!-- Offer -->
     <string name="offer_header_title">Powered by AI</string>

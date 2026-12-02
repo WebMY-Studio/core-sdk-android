@@ -196,7 +196,7 @@ Subscriptions + non-consumables auto-`acknowledge`, with retry. Consumables are 
 
 `Product.Subscription.offers` lists the base plans and offers; `billing.purchase(productId, offerToken)` buys a specific one, without `offerToken` it buys `defaultOffer` (the first one Play returned).
 
-Pre-built paywall ViewModels in `us.webmy.core.monetization.billing.paywall`: `BaseOfferPaywallViewModel`, `BasePlanListPaywallViewModel` — subclass them and pass `paywallPlace`, your config, `WebMY.billing` and `WebMY.analytics` to the super constructor. They expose `purchaseState` (`Idle`, `InProgress`, `Pending`, `Failed`) and `billingState`; override `onPurchaseSuccess(productId)` to change what happens after a purchase (default: back).
+Pre-built paywall ViewModels in `us.webmy.core.monetization.billing.paywall`: `BaseOfferPaywallViewModel`, `BasePlanListPaywallViewModel` — subclass them and pass `paywallPlace`, your config, `WebMY.billing` and `WebMY.analytics` to the super constructor. They expose `purchaseState` (`Idle`, `InProgress`, `Pending`, `Failed`) and `billingState`; `purchaseState.messageRes` (since 1.1.1) gives a translated text for `Failed` and `Pending` to show under the purchase button; override `onPurchaseSuccess(productId)` to change what happens after a purchase (default: back).
 
 ---
 

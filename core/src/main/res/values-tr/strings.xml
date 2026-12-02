@@ -13,6 +13,8 @@
     <string name="paywall_btn_text_continue">Devam et</string>
     <string name="paywall_price_placeholder">%1$s %2$s başına %3$s</string> <!--399.99 zl per year -->
     <string name="paywall_price_placeholder_2">%1$s %2$s/%3$s</string> <!--399.99 zl/week -->
+    <string name="paywall_purchase_failed">Satın alma işlemi tamamlanamadı. Lütfen tekrar deneyin.</string>
+    <string name="paywall_purchase_pending">Ödemeniz onay bekliyor. Onaylandığında erişim açılacak.</string>
 
     <!-- Offer -->
     <string name="offer_header_title">AI Destekli</string>

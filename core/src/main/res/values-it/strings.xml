@@ -13,6 +13,8 @@
     <string name="paywall_btn_text_continue">Continua</string>
     <string name="paywall_price_placeholder">%1$s %2$s per %3$s</string> <!--399.99 zl per year -->
     <string name="paywall_price_placeholder_2">%1$s %2$s/%3$s</string> <!--399.99 zl/week -->
+    <string name="paywall_purchase_failed">L\'acquisto non è andato a buon fine. Riprova.</string>
+    <string name="paywall_purchase_pending">Il pagamento è in attesa di conferma. L\'accesso si sbloccherà quando sarà confermato.</string>
 
     <!-- Offer -->
     <string name="offer_header_title">Alimentato dall\'IA</string>

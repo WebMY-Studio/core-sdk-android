@@ -13,6 +13,8 @@
     <string name="paywall_btn_text_continue">Продолжить</string>
     <string name="paywall_price_placeholder">%1$s %2$s за %3$s</string> <!--399.99 zl per year -->
     <string name="paywall_price_placeholder_2">%1$s %2$s/%3$s</string> <!--399.99 zl/week -->
+    <string name="paywall_purchase_failed">Покупка не прошла. Попробуйте ещё раз.</string>
+    <string name="paywall_purchase_pending">Оплата ждёт подтверждения. Доступ откроется, когда она пройдёт.</string>
 
     <!-- Offer -->
     <string name="offer_header_title">На базе ИИ</string>
