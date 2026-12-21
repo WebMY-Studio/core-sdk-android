@@ -10,7 +10,7 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
 
-        WebMY.init(WebMYConfig(application = this))
+        WebMY.init(WebMYConfig(application = this, isDebug = BuildConfig.DEBUG))
         WebMY.installUi(
             extraPalettes = listOf(
                 ThemePalette(

@@ -11,7 +11,7 @@ import us.webmy.core.WebMYConfig
 class InitBillingTest {
 
     @Before
-    fun setUp() = WebMY.init(WebMYConfig(application = Application()))
+    fun setUp() = WebMY.init(WebMYConfig(application = Application(), isDebug = false))
 
     @After
     fun tearDown() = WebMY.resetForTests()

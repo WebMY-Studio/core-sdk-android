@@ -7,6 +7,12 @@ import kotlin.time.Duration.Companion.seconds
 
 class WebMYConfig(
     val application: Application,
+    /**
+     * Pass the app's `BuildConfig.DEBUG`. When true, the SDK sends no analytics: Amplitude is not
+     * created even with [amplitudeKey], and Firebase Analytics collection is turned off.
+     * Crashlytics and Remote Config work as in release.
+     */
+    val isDebug: Boolean,
     val amplitudeKey: String? = null,
     /** Amplitude data center that receives the events. Must match the Amplitude project's region. */
     val amplitudeServerZone: AmplitudeServerZone = AmplitudeServerZone.EU,

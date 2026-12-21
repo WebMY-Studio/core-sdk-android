@@ -103,6 +103,7 @@ class MyApp : Application() {
         WebMY.init(
             WebMYConfig(
                 application = this,
+                isDebug = BuildConfig.DEBUG,                        // required; debug builds send no analytics
                 amplitudeKey = BuildConfig.AMPLITUDE_KEY,           // optional
                 remoteConfigUpdateInterval = 1.hours,               // optional
                 remoteConfigDefaults = mapOf("welcome_message" to "Hello"), // optional
@@ -295,6 +296,8 @@ WebMY.analytics.logFirebase("level_up", bundleOf("level" to 5))       // Firebas
 
 Amplitude only if `amplitudeKey` passed to config; events go to the EU data center unless `amplitudeServerZone = AmplitudeServerZone.US`. Firebase requires `google-services.json` + plugin.
 
+With `isDebug = true` (since 1.1.2) the SDK sends no analytics: Amplitude is not created even with `amplitudeKey`, and Firebase Analytics collection is turned off. This keeps fake purchases and test ads of debug builds out of the funnels and out of Google Ads conversions. Crashlytics and Remote Config work as in release. Check events on a release build.
+
 ---
 
 ## Network
@@ -344,6 +347,10 @@ The default `onError` is `logAndRecordToCrashlytics`: logcat + Crashlytics non-f
 What still throws: accessors before their init call (`IllegalStateException`), invalid `initBilling` / `InterstitialThrottleConfig` arguments (`IllegalArgumentException`), and `WebMY.sharing` functions (`SdkError.NoForegroundActivity`, or `ActivityNotFoundException` when no app handles the intent).
 
 ---
+
+## Migration from 1.1.1 to 1.1.2
+
+`WebMYConfig` has a new required parameter `isDebug`; pass `BuildConfig.DEBUG`. Debug builds then send nothing to Amplitude and Firebase Analytics (see [Analytics](#analytics)), so a `null` Amplitude key or a `firebase_analytics_collection_enabled = false` manifest entry for debug is no longer needed.
 
 ## Migration from 1.0.x to 1.1.0
 

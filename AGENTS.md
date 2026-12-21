@@ -5,7 +5,7 @@ Reference for AI coding agents (Claude Code, Cursor, Copilot, etc.) implementing
 This file describes the *consumer-side* API surface — how to obtain SDK services, how to navigate, how to gate ads behind purchases, how to extend.
 
 > **Always fetch the version matching the consumer's SDK version**, e.g.
-> `https://raw.githubusercontent.com/WebMY-Studio/core-sdk-android/1.1.1/AGENTS.md`
+> `https://raw.githubusercontent.com/WebMY-Studio/core-sdk-android/1.1.2/AGENTS.md`
 
 **Since v1.0.0 the SDK has no DI framework.** Koin is gone entirely. Services are resolved via typed accessors on the `WebMY` object (`WebMY.analytics`, `WebMY.router`, `WebMY.billing`, …). There is no `by inject()`, no `koinInject()`, no `koinViewModel()`, no `extraModules`, no `KoinMode`. If the consumer app uses its own DI (Koin, Hilt, manual), bridge SDK services into it: `single { WebMY.billing }`.
 
@@ -100,6 +100,7 @@ class MyApp : Application() {
         WebMY.init(
             WebMYConfig(
                 application = this,
+                isDebug = BuildConfig.DEBUG,              // required; debug builds send no analytics
                 amplitudeKey = BuildConfig.AMPLITUDE_KEY, // optional
                 amplitudeServerZone = AmplitudeServerZone.EU, // optional, default EU
                 remoteConfigUpdateInterval = 1.hours,     // optional
@@ -440,7 +441,9 @@ WebMY.analytics.logEvent("button_click", mapOf("screen" to "home"))  // Amplitud
 WebMY.analytics.logFirebase("level_up", bundleOf("level" to 5))       // Firebase
 ```
 
-Amplitude is enabled only if `WebMYConfig(amplitudeKey = ...)` is non-null. Events go to the EU data center unless `WebMYConfig(amplitudeServerZone = AmplitudeServerZone.US)`. Firebase Analytics is always available (requires `google-services.json` + Firebase plugin in consumer app).
+Amplitude is enabled only if `WebMYConfig(amplitudeKey = ...)` is non-null and `isDebug` is false. Events go to the EU data center unless `WebMYConfig(amplitudeServerZone = AmplitudeServerZone.US)`. Firebase Analytics is always available (requires `google-services.json` + Firebase plugin in consumer app).
+
+`WebMYConfig(isDebug = true)` (since 1.1.2; pass `BuildConfig.DEBUG`) turns analytics off: Amplitude is not created even with a key, and Firebase Analytics collection is disabled. Crashlytics and Remote Config are not affected. Verify events on a release build. A debug-only `null` Amplitude key or `firebase_analytics_collection_enabled = false` manifest entry is no longer needed.
 
 ---
 
@@ -648,6 +651,8 @@ When adding ad gating:
 - **Consumable delivered on `PurchaseOutcome.Success`** → wrong: deliver only in `onConsumablePurchased`, otherwise purchases completed later are lost.
 - **Calling any init function twice** (`init`, `installUi`, `initBilling`, `initApphud`, `initAds`) → the second call is a no-op with `Log.w("WebMY", ...)`.
 - **No ads at all** → `WebMY.ads.init()` was not called after `initAds`.
+- **No events in Amplitude or Firebase from a debug build** → expected: `isDebug = BuildConfig.DEBUG` turns analytics off. Test events on a release build.
+- **`No value passed for parameter 'isDebug'` after upgrading to 1.1.2** → pass `isDebug = BuildConfig.DEBUG` to `WebMYConfig`.
 - **Imports fail after upgrading from 0.x** → packages were flattened in 1.0.0; see the migration table in `README.md`.
 - **Compile errors after upgrading from 1.0.x** (`Navigation.Auth`, `originProperty`, `grantWhenPremium`, `OnboardingModel`, `Product.Subscription.offerToken`, `AuthenticationCancelledException`) → 1.1.0 changed these APIs; follow "Migration from 1.0.x to 1.1.0" in `README.md`, including its behavior changes.
 
@@ -657,7 +662,7 @@ When adding ad gating:
 
 This document is **versioned with the SDK**. To pin docs to a specific SDK version:
 ```
-https://raw.githubusercontent.com/WebMY-Studio/core-sdk-android/1.1.1/AGENTS.md
+https://raw.githubusercontent.com/WebMY-Studio/core-sdk-android/1.1.2/AGENTS.md
 ```
 Or `main` for the latest:
 ```

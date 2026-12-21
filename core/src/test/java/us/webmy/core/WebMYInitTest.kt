@@ -20,15 +20,15 @@ class WebMYInitTest {
     @Test
     fun secondInitIsIgnored() {
         val first = Application()
-        WebMY.init(WebMYConfig(application = first))
-        WebMY.init(WebMYConfig(application = Application()))
+        WebMY.init(WebMYConfig(application = first, isDebug = false))
+        WebMY.init(WebMYConfig(application = Application(), isDebug = false))
 
         assertSame(first, WebMY.application)
     }
 
     @Test
     fun secondInstallUiIsIgnored() {
-        WebMY.init(WebMYConfig(application = Application()))
+        WebMY.init(WebMYConfig(application = Application(), isDebug = false))
         WebMY.installUi()
         WebMY.installUi()
     }
@@ -39,7 +39,7 @@ class WebMYInitTest {
         val errors = ConcurrentLinkedQueue<Throwable>()
 
         runConcurrently { index ->
-            runCatching { WebMY.init(WebMYConfig(application = applications[index])) }
+            runCatching { WebMY.init(WebMYConfig(application = applications[index], isDebug = false)) }
                 .onFailure(errors::add)
         }
 

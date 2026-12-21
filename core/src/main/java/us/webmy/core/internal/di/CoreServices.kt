@@ -49,25 +49,12 @@ internal fun registerCoreServices(config: WebMYConfig) = with(ServiceRegistry) {
     register<Preferences> { RealPreferences(config.application) }
 
     register<FirebaseAnalytics> { FirebaseAnalytics.getInstance(config.application) }
+    if (config.isDebug) {
+        FirebaseAnalytics.getInstance(config.application).setAnalyticsCollectionEnabled(false)
+    }
     register<AnalyticsManager> {
-        val amplitudeKey = config.amplitudeKey
-        val amplitude = if (!amplitudeKey.isNullOrEmpty()) {
-            Amplitude(
-                Configuration(
-                    apiKey = amplitudeKey,
-                    context = config.application,
-                    serverZone = when (config.amplitudeServerZone) {
-                        AmplitudeServerZone.US -> ServerZone.US
-                        AmplitudeServerZone.EU -> ServerZone.EU
-                    },
-                )
-            )
-        } else {
-            null
-        }
-
         RealAnalyticsManager(
-            amplitude = amplitude,
+            amplitude = createAmplitude(config),
             firebase = resolve<FirebaseAnalytics>()
         )
     }
@@ -95,4 +82,21 @@ internal fun registerCoreServices(config: WebMYConfig) = with(ServiceRegistry) {
     }
 
     register<NetworkApiCreator> { RealNetworkApiCreator(resolve()) }
+}
+
+/** Null in debug builds and without a key: then `AnalyticsManager.logEvent` sends nothing. */
+internal fun createAmplitude(config: WebMYConfig): Amplitude? {
+    val amplitudeKey = config.amplitudeKey
+    if (config.isDebug || amplitudeKey.isNullOrEmpty()) return null
+
+    return Amplitude(
+        Configuration(
+            apiKey = amplitudeKey,
+            context = config.application,
+            serverZone = when (config.amplitudeServerZone) {
+                AmplitudeServerZone.US -> ServerZone.US
+                AmplitudeServerZone.EU -> ServerZone.EU
+            },
+        )
+    )
 }
