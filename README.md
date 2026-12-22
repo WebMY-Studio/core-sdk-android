@@ -348,6 +348,17 @@ What still throws: accessors before their init call (`IllegalStateException`), i
 
 ---
 
+## Migration from 1.1.3 to 1.1.4
+
+Libraries are updated; the SDK API is the same. Compose 1.13.1 needs `compileSdk` 37.1, and that needs AGP 9.3.1 or newer:
+
+```kotlin
+android {
+    compileSdk = 37
+    compileSdkMinor = 1
+}
+```
+
 ## Migration from 1.1.2 to 1.1.3
 
 `BasePaywallViewModel.onCloseClick()` logs `paywall_closed` with `paywall_place`. If the app logs `paywall_closed` itself, delete that call, otherwise each close is counted twice. To count system back too, add `BackHandler(onBack = viewModel::onCloseClick)` to the paywall screen.

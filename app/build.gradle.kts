@@ -9,6 +9,7 @@ plugins {
 android {
     namespace = "us.webmy.coresdkdemo"
     compileSdk = CompileSdkVersion
+    compileSdkMinor = CompileSdkMinorVersion
 
     defaultConfig {
         applicationId = namespace
@@ -16,7 +17,7 @@ android {
         minSdk = MinSdkVersion
         targetSdk = TargetSdkVersion
 
-        versionCode = computeVersionCode()
+        versionCode = 1
         versionName = computeVersionName()
     }
     buildFeatures {

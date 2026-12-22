@@ -1,11 +1,8 @@
 import org.gradle.api.Project
 
 const val CompileSdkVersion = 37
+const val CompileSdkMinorVersion = 1
 const val MinSdkVersion = 28
 const val TargetSdkVersion = 37
-private const val DefaultVersionName = "1.1.3"
-private val DefaultVersionCode = (System.currentTimeMillis() / 1000).toInt()
-
+private const val DefaultVersionName = "1.1.4"
 fun Project.computeVersionName(): String = DefaultVersionName
-
-fun Project.computeVersionCode(): Int = DefaultVersionCode

@@ -10,6 +10,7 @@ android {
     namespace = "us.webmy.core"
 
     compileSdk = CompileSdkVersion
+    compileSdkMinor = CompileSdkMinorVersion
 
     defaultConfig {
         minSdk = MinSdkVersion

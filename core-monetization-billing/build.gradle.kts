@@ -9,6 +9,7 @@ android {
     namespace = "us.webmy.core.monetization.billing"
 
     compileSdk = CompileSdkVersion
+    compileSdkMinor = CompileSdkMinorVersion
 
     defaultConfig {
         minSdk = MinSdkVersion
