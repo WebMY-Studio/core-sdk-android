@@ -197,7 +197,7 @@ Subscriptions + non-consumables auto-`acknowledge`, with retry. Consumables are 
 
 `Product.Subscription.offers` lists the base plans and offers; `billing.purchase(productId, offerToken)` buys a specific one, without `offerToken` it buys `defaultOffer` (the first one Play returned).
 
-Pre-built paywall ViewModels in `us.webmy.core.monetization.billing.paywall`: `BaseOfferPaywallViewModel`, `BasePlanListPaywallViewModel` — subclass them and pass `paywallPlace`, your config, `WebMY.billing` and `WebMY.analytics` to the super constructor. They expose `purchaseState` (`Idle`, `InProgress`, `Pending`, `Failed`) and `billingState`; `purchaseState.messageRes` (since 1.1.1) gives a translated text for `Failed` and `Pending` to show under the purchase button; override `onPurchaseSuccess(productId)` to change what happens after a purchase (default: back).
+Pre-built paywall ViewModels in `us.webmy.core.monetization.billing.paywall`: `BaseOfferPaywallViewModel`, `BasePlanListPaywallViewModel` — subclass them and pass `paywallPlace`, your config, `WebMY.billing` and `WebMY.analytics` to the super constructor. They expose `purchaseState` (`Idle`, `InProgress`, `Pending`, `Failed`) and `billingState`; `purchaseState.messageRes` (since 1.1.1) gives a translated text for `Failed` and `Pending` to show under the purchase button; override `onPurchaseSuccess(productId)` to change what happens after a purchase (default: back). Call `onCloseClick()` from the close button and from `BackHandler`: it goes back and logs `paywall_closed` (since 1.1.3).
 
 ---
 
@@ -347,6 +347,10 @@ The default `onError` is `logAndRecordToCrashlytics`: logcat + Crashlytics non-f
 What still throws: accessors before their init call (`IllegalStateException`), invalid `initBilling` / `InterstitialThrottleConfig` arguments (`IllegalArgumentException`), and `WebMY.sharing` functions (`SdkError.NoForegroundActivity`, or `ActivityNotFoundException` when no app handles the intent).
 
 ---
+
+## Migration from 1.1.2 to 1.1.3
+
+`BasePaywallViewModel.onCloseClick()` logs `paywall_closed` with `paywall_place`. If the app logs `paywall_closed` itself, delete that call, otherwise each close is counted twice. To count system back too, add `BackHandler(onBack = viewModel::onCloseClick)` to the paywall screen.
 
 ## Migration from 1.1.1 to 1.1.2
 

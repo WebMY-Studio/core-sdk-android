@@ -107,6 +107,7 @@ abstract class BasePaywallViewModel(
     }
 
     fun onCloseClick() {
+        logPaywallEvent(eventName = "paywall_closed", productId = null)
         navigateTo(Navigation.Back)
     }
 
