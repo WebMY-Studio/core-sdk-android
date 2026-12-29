@@ -124,7 +124,7 @@ class MyApp : Application() {
             onConsumablePurchased = { purchase -> wallet.deliver(purchase) }, // required with consumables
         )
         WebMY.initAds(BuildConfig.APPODEAL_KEY)                     // requires initBilling first
-        WebMY.ads.init()                                            // starts Appodeal; without it no ad is shown
+        appScope.launch { WebMY.ads.init(canShowConsentForm = false) } // starts Appodeal if no consent form is needed, see Ads
     }
 }
 
@@ -222,7 +222,24 @@ class GameViewModel : BaseViewModel() {
 }
 ```
 
-The SDK never grants a reward: `showReward` suspends until the ad is closed and reports what happened. Bind the "watch ad" button to `rewardReady(placement)`, so it is hidden or disabled while no ad is loaded.
+Appodeal starts on `WebMY.ads.init(canShowConsentForm)` (since 1.1.5); without it no ad is shown. Call it twice:
+
+- on every app start with `canShowConsentForm = false`. Outside the EEA, UK and Switzerland, or when the user has already answered the consent form, Appodeal starts and videos load in advance. Otherwise nothing starts and the call returns `false`;
+- when the user taps the "watch ad" button, with `canShowConsentForm = true`. If Appodeal is not started yet, it starts, shows the form if needed, and the call returns after the form is closed. `false` means Appodeal failed to start.
+
+```kotlin
+fun onWatchAd() = viewModelScope.launch {
+    if (!isOnline()) return@launch showMessage("No internet")          // offline init would wait for the network
+    if (!WebMY.ads.init(canShowConsentForm = true)) return@launch showMessage("Ad is not available, try later")
+    // On the first start the video is not loaded yet
+    withTimeoutOrNull(10.seconds) { ads.rewardReady("double_coins").first { it } }
+    when (ads.showReward(placement = "double_coins")) { /* as above */ }
+}
+```
+
+The SDK does not store "the user has answered": Appodeal and Google keep the answer and ask again when it expires.
+
+The SDK never grants a reward: `showReward` suspends until the ad is closed and reports what happened. Bind the "watch ad" button to `rewardReady(placement)` to hide or disable it while no ad is loaded. If the button also has to open the consent form, keep it enabled before Appodeal starts and wait for the video after the tap.
 
 Premium check + interstitial throttle are built in. Skip threshold via `InterstitialThrottleConfig` passed to `WebMY.initAds(throttleConfigProvider = { ... })`; the provider's first successful result is kept for the process lifetime, a failure falls back to `InterstitialThrottleConfig.Default` and goes to `onError`.
 
@@ -347,6 +364,10 @@ The default `onError` is `logAndRecordToCrashlytics`: logcat + Crashlytics non-f
 What still throws: accessors before their init call (`IllegalStateException`), invalid `initBilling` / `InterstitialThrottleConfig` arguments (`IllegalArgumentException`), and `WebMY.sharing` functions (`SdkError.NoForegroundActivity`, or `ActivityNotFoundException` when no app handles the intent).
 
 ---
+
+## Migration from 1.1.4 to 1.1.5
+
+`AdsManager.init()` became `suspend fun init(canShowConsentForm: Boolean): Boolean`. The old call showed the consent form right away in the EEA, UK and Switzerland. Replace it with `init(canShowConsentForm = false)` on app start and `init(canShowConsentForm = true)` on the "watch ad" tap (see [Ads](#ads)). To keep the old behavior, call `init(canShowConsentForm = true)` on app start.
 
 ## Migration from 1.1.3 to 1.1.4
 
@@ -510,7 +531,7 @@ Implementation classes (`Real*`, `WebmyRouter`, `SheetController`, biometrics da
 ## Gotchas
 
 - Every init function (`init`, `installUi`, `initBilling`, `initApphud`, `initAds`) runs once and is thread-safe; a repeated call logs a warning and does nothing.
-- `initAds` only registers the ads services; call `WebMY.ads.init()` once after it to start Appodeal.
+- `initAds` only registers the ads services; call `WebMY.ads.init(...)` after it to start Appodeal.
 - `init` goes first. `installUi`, `initBilling`, `initApphud` work in any order after it; `initAds` needs `initBilling`.
 - `initAds` requires `initBilling` first (it needs `PremiumUseCase`) and fails fast with a clear message otherwise.
 - `consumableProductIds` must be a subset of `oneTimeProductIds`, and `onConsumablePurchased` is required when it is not empty.

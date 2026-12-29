@@ -61,7 +61,7 @@ class RewardTest {
         }
 
         override fun rewardReady(placement: String?): StateFlow<Boolean> = MutableStateFlow(true)
-        override fun init() = Unit
+        override suspend fun init(canShowConsentForm: Boolean) = true
         override fun showBanner(container: FrameLayout) = false
         override fun hideBanner(container: FrameLayout) = Unit
         override fun showInter(source: String?) = Unit

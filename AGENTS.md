@@ -5,7 +5,7 @@ Reference for AI coding agents (Claude Code, Cursor, Copilot, etc.) implementing
 This file describes the *consumer-side* API surface — how to obtain SDK services, how to navigate, how to gate ads behind purchases, how to extend.
 
 > **Always fetch the version matching the consumer's SDK version**, e.g.
-> `https://raw.githubusercontent.com/WebMY-Studio/core-sdk-android/1.1.4/AGENTS.md`
+> `https://raw.githubusercontent.com/WebMY-Studio/core-sdk-android/1.1.5/AGENTS.md`
 
 **Since v1.0.0 the SDK has no DI framework.** Koin is gone entirely. Services are resolved via typed accessors on the `WebMY` object (`WebMY.analytics`, `WebMY.router`, `WebMY.billing`, …). There is no `by inject()`, no `koinInject()`, no `koinViewModel()`, no `extraModules`, no `KoinMode`. If the consumer app uses its own DI (Koin, Hilt, manual), bridge SDK services into it: `single { WebMY.billing }`.
 
@@ -134,7 +134,8 @@ class MyApp : Application() {
                 InterstitialThrottleConfig(firstSkipAdsAmount = 3, skipAdsAmount = 2)
             },
         )
-        WebMY.ads.init()                                   // starts Appodeal; without it no ad is shown
+        // Starts Appodeal if no consent form is needed (§7); without init no ad is shown
+        appScope.launch { WebMY.ads.init(canShowConsentForm = false) }
     }
 }
 ```
@@ -145,7 +146,7 @@ Rules:
 - `initBilling` connects to Google Play right away: restores purchases, acknowledges unacknowledged ones, delivers undelivered consumables.
 - `installUi()` registers Router, theming, sheets, onboarding prefs. LIGHT and DARK palettes are always registered; `extraPalettes` appends custom ones.
 - `initAds` requires `initBilling` first (it needs `PremiumUseCase`). Calling it earlier throws `IllegalStateException` with an actionable message; after `initBilling` it can be called again.
-- `initAds` only registers the ads services. Appodeal starts on `WebMY.ads.init()`, which the app calls once after `initAds`.
+- `initAds` only registers the ads services. Appodeal starts on `suspend WebMY.ads.init(canShowConsentForm)`, which the app calls after `initAds` (see §7). `appScope` above is the app's own `CoroutineScope`.
 - Accessing an accessor before its init step throws `IllegalStateException` with a message naming the missing call.
 
 ---
@@ -265,7 +266,7 @@ All services are singletons behind `WebMY`, created on first access. Exceptions:
 | Accessor | Type | Purpose |
 |------|------|---------|
 | `WebMY.displayAd` | `DisplayAdUseCase` | `showBanner(container) / hideBanner(container)`, `showInterstitial(source)`, `suspend showReward(placement, source): RewardResult`, `rewardReady(placement): StateFlow<Boolean>` — premium gating + throttle built in |
-| `WebMY.ads` | `AdsManager` | low-level Appodeal wrapper: call `init()` once after `initAds`; for showing ads prefer `WebMY.displayAd` |
+| `WebMY.ads` | `AdsManager` | low-level Appodeal wrapper: `suspend init(canShowConsentForm): Boolean` starts Appodeal (see §7); for showing ads prefer `WebMY.displayAd` |
 
 ---
 
@@ -378,7 +379,32 @@ The SDK never grants a reward: `showReward` reports what happened and the app de
 
 `showReward` suspends until the ad is closed; cancelling the coroutine drops the result but leaves the ad on screen. `rewardReady` updates when Appodeal loads, shows, closes or expires a rewarded ad; collect it, its `value` without collectors may be stale.
 
-Premium gating + interstitial throttling are inside the `DisplayAdUseCase` implementation. `throttleConfigProvider` is called on the first interstitial of a non-premium user, and its first successful result is kept for the process lifetime. If it throws, that call uses `InterstitialThrottleConfig.Default`, the error goes to `onError`, and the next interstitial calls the provider again. `InterstitialThrottleConfig` requires `firstSkipAdsAmount >= 0` and `skipAdsAmount >= 1`. `WebMY.ads.init()` must be called once after `initAds` (see §2). Apart from that, do not call `WebMY.ads` (raw `AdsManager`) directly unless bypassing premium intentionally.
+Premium gating + interstitial throttling are inside the `DisplayAdUseCase` implementation. `throttleConfigProvider` is called on the first interstitial of a non-premium user, and its first successful result is kept for the process lifetime. If it throws, that call uses `InterstitialThrottleConfig.Default`, the error goes to `onError`, and the next interstitial calls the provider again. `InterstitialThrottleConfig` requires `firstSkipAdsAmount >= 0` and `skipAdsAmount >= 1`. Apart from `init`, do not call `WebMY.ads` (raw `AdsManager`) directly unless bypassing premium intentionally.
+
+### Starting Appodeal and the consent form
+
+`suspend fun AdsManager.init(canShowConsentForm: Boolean): Boolean` (since 1.1.5). Appodeal opens the consent form by itself while starting if the user has to answer it (EEA, UK, Switzerland) and has not yet. Call `init` twice:
+
+| Call | When | What it does |
+|------|------|--------------|
+| `init(canShowConsentForm = false)` | every app start | Checks the consent status without showing the form. Not required or already answered: starts Appodeal, returns `true`. Required or unknown (offline): starts nothing, returns `false` |
+| `init(canShowConsentForm = true)` | tap on "watch ad" | Already started: returns `true` right away. Otherwise starts Appodeal, shows the form if needed, returns after it is closed. A refusal in the form is also `true`. `false`: Appodeal failed to start and will not retry until the app restarts |
+
+```kotlin
+fun onWatchAdClick() {
+    viewModelScope.launch {
+        if (!isOnline()) return@launch showMessage("No internet")
+        if (!WebMY.ads.init(canShowConsentForm = true)) return@launch showMessage("Ad is not available, try later")
+        withTimeoutOrNull(10.seconds) { ads.rewardReady(placement = "double_coins").first { it } }
+        when (ads.showReward(placement = "double_coins")) { /* as above */ }
+    }
+}
+```
+
+- Appodeal starts once per process; parallel and later calls get the same result. Cancelling a call does not stop the start.
+- Offline, `init(canShowConsentForm = true)` waits for the network without a limit, and the form can appear when the network returns. Check the network before the call.
+- Do not count the time inside `init` toward the video timeout: the user may be reading the form.
+- Do not store your own "consent was given" flag: Appodeal and Google keep the answer and ask again when it expires.
 
 ---
 
@@ -633,7 +659,7 @@ When implementing a paywall:
 When adding ad gating:
 1. Use `WebMY.displayAd`.
 2. Call `showInterstitial` / `showBanner` from the ViewModel; call the suspend `showReward` in `viewModelScope` and grant by its `RewardResult`.
-3. Bind the "watch ad" button to `rewardReady(placement)`.
+3. Start Appodeal with `WebMY.ads.init(canShowConsentForm = false)` on app start and `true` on the "watch ad" tap (§7). Bind the button to `rewardReady(placement)` only if it does not have to open the consent form.
 4. Premium check + throttle are handled internally.
 
 ---
@@ -651,7 +677,8 @@ When adding ad gating:
 - **`consumableProductIds` not subset of `oneTimeProductIds`, or consumables without `onConsumablePurchased`** → `initBilling` throws `IllegalArgumentException`.
 - **Consumable delivered on `PurchaseOutcome.Success`** → wrong: deliver only in `onConsumablePurchased`, otherwise purchases completed later are lost.
 - **Calling any init function twice** (`init`, `installUi`, `initBilling`, `initApphud`, `initAds`) → the second call is a no-op with `Log.w("WebMY", ...)`.
-- **No ads at all** → `WebMY.ads.init()` was not called after `initAds`.
+- **No ads at all** → `WebMY.ads.init(...)` was not called after `initAds`, or it returned `false`: with `canShowConsentForm = false` that means the consent form is needed or the phone is offline.
+- **`No value passed for parameter 'canShowConsentForm'` after upgrading to 1.1.5** → see "Migration from 1.1.4 to 1.1.5" in `README.md`.
 - **No events in Amplitude or Firebase from a debug build** → expected: `isDebug = BuildConfig.DEBUG` turns analytics off. Test events on a release build.
 - **`No value passed for parameter 'isDebug'` after upgrading to 1.1.2** → pass `isDebug = BuildConfig.DEBUG` to `WebMYConfig`.
 - **Imports fail after upgrading from 0.x** → packages were flattened in 1.0.0; see the migration table in `README.md`.
@@ -663,7 +690,7 @@ When adding ad gating:
 
 This document is **versioned with the SDK**. To pin docs to a specific SDK version:
 ```
-https://raw.githubusercontent.com/WebMY-Studio/core-sdk-android/1.1.4/AGENTS.md
+https://raw.githubusercontent.com/WebMY-Studio/core-sdk-android/1.1.5/AGENTS.md
 ```
 Or `main` for the latest:
 ```

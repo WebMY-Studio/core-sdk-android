@@ -13,6 +13,11 @@ import com.appodeal.ads.initializing.ApdInitializationCallback
 import com.appodeal.ads.initializing.ApdInitializationError
 import com.appodeal.ads.revenue.AdRevenueCallbacks
 import com.appodeal.ads.revenue.RevenueInfo
+import com.appodeal.consent.ConsentInfoUpdateCallback
+import com.appodeal.consent.ConsentManager
+import com.appodeal.consent.ConsentManagerError
+import com.appodeal.consent.ConsentStatus
+import com.appodeal.consent.ConsentUpdateRequestParameters
 import com.google.firebase.analytics.FirebaseAnalytics
 import com.google.firebase.analytics.logEvent
 import kotlinx.coroutines.CompletableDeferred
@@ -20,6 +25,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -57,7 +64,15 @@ internal class RealAdsManager(
 
     private val adTypes = Appodeal.INTERSTITIAL or Appodeal.REWARDED_VIDEO or Appodeal.BANNER_VIEW
 
-    override fun init() {
+    private val appodealStarter = AppodealStarter(
+        loadConsentStatus = ::loadConsentStatus,
+        initializeAppodeal = ::initializeAppodeal,
+    )
+
+    override suspend fun init(canShowConsentForm: Boolean): Boolean =
+        withContext(Dispatchers.Main.immediate) { appodealStarter.start(canShowConsentForm) }
+
+    private fun initializeAppodeal() {
         Appodeal.setTesting(testMode = testMode)
         Appodeal.initialize(
             context = application,
@@ -70,6 +85,37 @@ internal class RealAdsManager(
         setBannerCallbacks()
         setInterstitialCallbacks()
         setRewardedVideoCallbacks()
+    }
+
+    /**
+     * Asks Appodeal and Google whether the consent form is needed, without showing it. They keep the
+     * user's answer between launches, but the status is known only after this request.
+     */
+    private suspend fun loadConsentStatus(): ConsentStatus {
+        val activity = activityProvider.resumed.filterNotNull().first()
+        val requestFinished = CompletableDeferred<Unit>()
+        ConsentManager.requestConsentInfoUpdate(
+            // The same values Appodeal sends when it makes this request while starting
+            parameters = ConsentUpdateRequestParameters(
+                activity = activity,
+                key = key,
+                tagForUnderAgeOfConsent = false,
+                sdk = "appodeal",
+                sdkVersion = Appodeal.getVersion(),
+            ),
+            callback = object : ConsentInfoUpdateCallback {
+                override fun onUpdated() {
+                    requestFinished.complete(Unit)
+                }
+
+                override fun onFailed(error: ConsentManagerError) {
+                    Log.w(TAG, "consent status not loaded: ${error.message}")
+                    requestFinished.complete(Unit)
+                }
+            },
+        )
+        requestFinished.await()
+        return ConsentManager.status
     }
 
     override fun onAdRevenueReceive(revenueInfo: RevenueInfo) {
@@ -94,6 +140,7 @@ internal class RealAdsManager(
             SdkErrors.report(SdkError.Ads.InitializationFailed(errors.map { it.message }))
         }
         onRewardedAdChanged()
+        appodealStarter.onInitializationFinished(errors.orEmpty())
     }
 
     override fun showBanner(container: FrameLayout): Boolean {
