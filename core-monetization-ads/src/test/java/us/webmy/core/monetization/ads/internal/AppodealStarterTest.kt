@@ -18,10 +18,12 @@ class AppodealStarterTest {
 
     private val consentStatus = CompletableDeferred<ConsentStatus>()
     private var initializeCalls = 0
+    private val reportedFailures = mutableListOf<List<ApdInitializationError>>()
 
     private val starter = AppodealStarter(
         loadConsentStatus = { consentStatus.await() },
         initializeAppodeal = { initializeCalls++ },
+        reportStartFailure = { errors -> reportedFailures += errors },
     )
 
     @Test
@@ -90,18 +92,19 @@ class AppodealStarterTest {
             listOf(ApdInitializationError.NonCritical.OtherError("Adjust", "no token"))
         )
         assertTrue(start.await())
+        assertTrue(reportedFailures.isEmpty())
     }
 
     @Test
     fun appodealErrorIsAFailure() = runUnconfinedTest {
         val start = async { starter.start(canShowConsentForm = true) }
-        starter.onInitializationFinished(
-            listOf(
-                ApdInitializationError.NonCritical.OtherError("Adjust", "no token"),
-                ApdInitializationError.InternalError.SdkConfigurationError(),
-            )
+        val errors = listOf(
+            ApdInitializationError.NonCritical.OtherError("Adjust", "no token"),
+            ApdInitializationError.InternalError.SdkConfigurationError(),
         )
+        starter.onInitializationFinished(errors)
         assertFalse(start.await())
+        assertEquals(listOf(errors), reportedFailures)
     }
 
     private fun startsWithoutForm(status: ConsentStatus) = runUnconfinedTest {

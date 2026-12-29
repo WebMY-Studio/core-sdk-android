@@ -67,6 +67,7 @@ internal class RealAdsManager(
     private val appodealStarter = AppodealStarter(
         loadConsentStatus = ::loadConsentStatus,
         initializeAppodeal = ::initializeAppodeal,
+        reportStartFailure = ::reportStartFailure,
     )
 
     override suspend fun init(canShowConsentForm: Boolean): Boolean =
@@ -130,17 +131,20 @@ internal class RealAdsManager(
     }
 
     override fun onInitializationFinished(errors: List<ApdInitializationError>?) {
-        if (!errors.isNullOrEmpty()) {
-            val map = mutableMapOf<String, Any?>()
-            errors.mapIndexed { index, error ->
-                map["error_$index"] = error.message
-                Log.w(TAG, "init error #$index: ${error.message}")
-            }
-            analyticsManager.logEvent("ad_initialization_error", map)
-            SdkErrors.report(SdkError.Ads.InitializationFailed(errors.map { it.message }))
+        errors.orEmpty().forEachIndexed { index, error ->
+            Log.w(TAG, "init error #$index: ${error.message}")
         }
         onRewardedAdChanged()
         appodealStarter.onInitializationFinished(errors.orEmpty())
+    }
+
+    private fun reportStartFailure(errors: List<ApdInitializationError>) {
+        val messages = errors.map { it.message }
+        analyticsManager.logEvent(
+            "ad_initialization_error",
+            messages.withIndex().associate { (index, message) -> "error_$index" to message },
+        )
+        SdkErrors.report(SdkError.Ads.InitializationFailed(messages))
     }
 
     override fun showBanner(container: FrameLayout): Boolean {

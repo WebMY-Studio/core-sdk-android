@@ -5,7 +5,7 @@ Reference for AI coding agents (Claude Code, Cursor, Copilot, etc.) implementing
 This file describes the *consumer-side* API surface — how to obtain SDK services, how to navigate, how to gate ads behind purchases, how to extend.
 
 > **Always fetch the version matching the consumer's SDK version**, e.g.
-> `https://raw.githubusercontent.com/WebMY-Studio/core-sdk-android/1.1.5/AGENTS.md`
+> `https://raw.githubusercontent.com/WebMY-Studio/core-sdk-android/1.1.6/AGENTS.md`
 
 **Since v1.0.0 the SDK has no DI framework.** Koin is gone entirely. Services are resolved via typed accessors on the `WebMY` object (`WebMY.analytics`, `WebMY.router`, `WebMY.billing`, …). There is no `by inject()`, no `koinInject()`, no `koinViewModel()`, no `extraModules`, no `KoinMode`. If the consumer app uses its own DI (Koin, Hilt, manual), bridge SDK services into it: `single { WebMY.billing }`.
 
@@ -690,7 +690,7 @@ When adding ad gating:
 
 This document is **versioned with the SDK**. To pin docs to a specific SDK version:
 ```
-https://raw.githubusercontent.com/WebMY-Studio/core-sdk-android/1.1.5/AGENTS.md
+https://raw.githubusercontent.com/WebMY-Studio/core-sdk-android/1.1.6/AGENTS.md
 ```
 Or `main` for the latest:
 ```

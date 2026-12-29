@@ -15,6 +15,7 @@ import kotlinx.coroutines.CompletableDeferred
 internal class AppodealStarter(
     private val loadConsentStatus: suspend () -> ConsentStatus,
     private val initializeAppodeal: () -> Unit,
+    private val reportStartFailure: (List<ApdInitializationError>) -> Unit,
 ) {
 
     /** Null until Appodeal is started. */
@@ -36,7 +37,9 @@ internal class AppodealStarter(
 
     fun onInitializationFinished(errors: List<ApdInitializationError>) {
         // NonCritical errors are about analytics services such as Adjust: ads work without them
-        startResult?.complete(errors.all { it is ApdInitializationError.NonCritical })
+        val isStarted = errors.all { it is ApdInitializationError.NonCritical }
+        if (!isStarted) reportStartFailure(errors)
+        startResult?.complete(isStarted)
     }
 
     /** An unknown status counts as needed: Appodeal could open the form once it learns the status. */
